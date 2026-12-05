@@ -11,8 +11,8 @@ android {
         applicationId = "de.nico.autovideo"
         minSdk = 26
         targetSdk = 35
-        versionCode = 3
-        versionName = "1.2"
+        versionCode = 4
+        versionName = "2.0"
     }
 
     buildTypes {
@@ -38,7 +38,6 @@ dependencies {
     implementation("androidx.media3:media3-exoplayer:1.5.1")
     implementation("androidx.media3:media3-session:1.5.1")
     implementation("androidx.media3:media3-ui:1.5.1")
-    // Android Auto Car App Library (Bildschirm im Auto + Tacho-Geschwindigkeit)
+    // Wie bei AA Browser eingebunden
     implementation("androidx.car.app:app:1.4.0")
-    implementation("androidx.car.app:app-projected:1.4.0")
 }

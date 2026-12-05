@@ -8,57 +8,70 @@
     <!-- Fürs Erkennen, ob das Auto steht -->
     <uses-permission android:name="android.permission.ACCESS_FINE_LOCATION" />
     <uses-permission android:name="android.permission.ACCESS_COARSE_LOCATION" />
-    <uses-permission android:name="com.google.android.gms.permission.CAR_SPEED" />
-    <!-- Eigener Bildschirm in Android Auto -->
-    <uses-permission android:name="androidx.car.app.NAVIGATION_TEMPLATES" />
+    <!-- Wie bei AA Browser: damit Android Auto die App auf dem Auto-Display startet -->
     <uses-permission android:name="androidx.car.app.ACCESS_SURFACE" />
+    <uses-permission android:name="androidx.car.app.MAP_TEMPLATES" />
 
     <application
-        android:label="AutoVideo"
+        android:appCategory="game"
+        android:hardwareAccelerated="true"
         android:icon="@android:drawable/ic_media_play"
-        android:theme="@android:style/Theme.Material.Light.DarkActionBar">
+        android:label="AutoVideo"
+        android:theme="@android:style/Theme.Material.NoActionBar">
 
         <meta-data
-            android:name="com.google.android.gms.car.application"
-            android:resource="@xml/automotive_app_desc" />
+            android:name="distractionOptimized"
+            android:value="true" />
+        <meta-data
+            android:name="android.max_aspect"
+            android:value="4.0" />
         <meta-data
             android:name="androidx.car.app.minCarApiLevel"
             android:value="1" />
+        <meta-data
+            android:name="com.google.android.gms.car.application"
+            android:resource="@xml/automotive_app_desc" />
 
+        <!-- Eine Activity für Handy UND Auto-Display (Ansatz von AA Browser) -->
         <activity
             android:name=".MainActivity"
+            android:configChanges="orientation|screenSize|smallestScreenSize|screenLayout|density|uiMode|layoutDirection|locale|keyboard|keyboardHidden|navigation"
             android:exported="true"
-            android:launchMode="singleTask">
+            android:label="AutoVideo"
+            android:launchMode="singleTop"
+            android:resizeableActivity="true">
             <intent-filter>
                 <action android:name="android.intent.action.MAIN" />
                 <category android:name="android.intent.category.LAUNCHER" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <category android:name="android.intent.category.CAR_LAUNCHER" />
+                <category android:name="androidx.car.app.category.NAVIGATION" />
+                <category android:name="android.intent.category.APP_MAPS" />
             </intent-filter>
+
+            <layout
+                android:defaultHeight="480dp"
+                android:defaultWidth="800dp"
+                android:gravity="fill"
+                android:minHeight="1dp"
+                android:minWidth="1dp" />
+
+            <meta-data
+                android:name="distractionOptimized"
+                android:value="true" />
+            <meta-data
+                android:name="android.max_aspect"
+                android:value="5.0" />
         </activity>
 
-        <!--
-            Wiedergabe-Dienst (Ton, Benachrichtigung). Bewusst OHNE
-            android.media.browse.MediaBrowserService, damit Android Auto ihn nicht
-            als eigene Medien-App anzeigt und stattdessen den Video-Bildschirm zeigt.
-        -->
+        <!-- Wiedergabe im Hintergrund (Ton läuft weiter, Benachrichtigung). Nicht für Android Auto sichtbar. -->
         <service
             android:name=".PlaybackService"
             android:exported="true"
-            android:label="AutoVideo"
-            android:foregroundServiceType="mediaPlayback">
+            android:foregroundServiceType="mediaPlayback"
+            android:label="AutoVideo">
             <intent-filter>
                 <action android:name="androidx.media3.session.MediaLibraryService" />
-            </intent-filter>
-        </service>
-
-        <!-- Video-Bildschirm in Android Auto: Bild nur im Stand, Ton immer -->
-        <service
-            android:name=".car.VideoCarAppService"
-            android:exported="true"
-            android:label="AutoVideo"
-            android:icon="@android:drawable/ic_media_play">
-            <intent-filter>
-                <action android:name="androidx.car.app.CarAppService" />
-                <category android:name="androidx.car.app.category.NAVIGATION" />
             </intent-filter>
         </service>
     </application>

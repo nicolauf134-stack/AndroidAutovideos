@@ -5,37 +5,78 @@ import android.app.AlertDialog
 import android.content.ComponentName
 import android.content.Intent
 import android.content.pm.PackageManager
+import android.content.res.Configuration
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
 import android.provider.OpenableColumns
+import android.view.Display
 import android.view.View
-import android.widget.ArrayAdapter
+import android.view.ViewGroup
+import android.view.WindowManager
+import android.widget.BaseAdapter
 import android.widget.Button
-import android.widget.ListView
+import android.widget.GridView
+import android.widget.ImageView
+import android.widget.LinearLayout
 import android.widget.TextView
 import android.widget.Toast
 import androidx.activity.ComponentActivity
+import androidx.activity.OnBackPressedCallback
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.annotation.OptIn
-import androidx.car.app.connection.CarConnection
 import androidx.core.content.ContextCompat
 import androidx.documentfile.provider.DocumentFile
+import androidx.media3.common.MediaItem
+import androidx.media3.common.Player
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.session.MediaController
 import androidx.media3.session.SessionToken
 import androidx.media3.ui.PlayerView
 import com.google.common.util.concurrent.ListenableFuture
 
+/**
+ * Eine Activity für Handy und Auto-Display (wie AA Browser).
+ * Im Auto wird das Bild während der Fahrt abgedeckt, der Ton läuft weiter.
+ */
 @OptIn(UnstableApi::class)
 class MainActivity : ComponentActivity() {
 
+    private lateinit var libraryPanel: LinearLayout
+    private lateinit var playerPanel: View
     private lateinit var playerView: PlayerView
-    private lateinit var overlay: TextView
-    private lateinit var listView: ListView
+    private lateinit var backButton: Button
+    private lateinit var driveOverlay: View
+    private lateinit var driveText: TextView
+    private lateinit var drivePlayPause: Button
+    private lateinit var grid: GridView
+    private lateinit var emptyText: TextView
+
+    private lateinit var player: Player
     private var controllerFuture: ListenableFuture<MediaController>? = null
-    private var projecting = false
     private var started = false
+    private var onCarDisplay = false
+    private var motionHeld = false
+    private var videos: List<Library.Video> = emptyList()
+    private val adapter = VideoAdapter()
+
+    private val motionListener: () -> Unit = { updateDriveState() }
+
+    private val playerListener = object : Player.Listener {
+        override fun onIsPlayingChanged(isPlaying: Boolean) {
+            updateDriveState()
+        }
+
+        override fun onMediaItemTransition(mediaItem: MediaItem?, reason: Int) {
+            updateDriveState()
+        }
+    }
+
+    private val backCallback = object : OnBackPressedCallback(false) {
+        override fun handleOnBackPressed() {
+            showLibrary()
+        }
+    }
 
     private val pickVideos =
         registerForActivityResult(ActivityResultContracts.OpenMultipleDocuments()) { uris ->
@@ -92,9 +133,37 @@ class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         setContentView(R.layout.activity_main)
+        player = PlayerHolder.get(this)
+
+        libraryPanel = findViewById(R.id.libraryPanel)
+        playerPanel = findViewById(R.id.playerPanel)
         playerView = findViewById(R.id.playerView)
-        overlay = findViewById(R.id.overlay)
-        listView = findViewById(R.id.list)
+        backButton = findViewById(R.id.backButton)
+        driveOverlay = findViewById(R.id.driveOverlay)
+        driveText = findViewById(R.id.driveText)
+        drivePlayPause = findViewById(R.id.drivePlayPause)
+        grid = findViewById(R.id.grid)
+        emptyText = findViewById(R.id.emptyText)
+
+        playerView.setShowBuffering(PlayerView.SHOW_BUFFERING_WHEN_PLAYING)
+        playerView.controllerShowTimeoutMs = 3_000
+        playerView.setShowNextButton(true)
+        playerView.setShowPreviousButton(true)
+        playerView.setControllerVisibilityListener(
+            PlayerView.ControllerVisibilityListener { visibility ->
+                backButton.visibility = visibility
+            }
+        )
+
+        grid.adapter = adapter
+        grid.setOnItemClickListener { _, _, position, _ ->
+            PlayerHolder.playIndex(this, position)
+            showPlayer()
+        }
+        grid.setOnItemLongClickListener { _, _, position, _ ->
+            confirmRemove(position)
+            true
+        }
 
         findViewById<Button>(R.id.addButton).setOnClickListener {
             pickVideos.launch(arrayOf("video/*"))
@@ -102,66 +171,129 @@ class MainActivity : ComponentActivity() {
         findViewById<Button>(R.id.addFolderButton).setOnClickListener {
             pickFolder.launch(null)
         }
-        listView.setOnItemClickListener { _, _, position, _ ->
-            PlayerHolder.playIndex(this, position)
-        }
-        listView.setOnItemLongClickListener { _, _, position, _ ->
-            val video = Library.videos(this).getOrNull(position)
-            if (video != null) {
-                AlertDialog.Builder(this)
-                    .setTitle("Video entfernen?")
-                    .setMessage(video.title + "\n\nDie Datei selbst bleibt auf dem Handy.")
-                    .setPositiveButton("Entfernen") { _, _ ->
-                        Library.remove(this, video.uri)
-                        refreshList()
-                    }
-                    .setNegativeButton("Abbrechen", null)
-                    .show()
-            }
-            true
-        }
+        backButton.setOnClickListener { showLibrary() }
+        findViewById<Button>(R.id.driveBack).setOnClickListener { showLibrary() }
+        drivePlayPause.setOnClickListener { PlayerHolder.togglePlay(this) }
 
-        // Ist Android Auto verbunden, gehört das Bild dem Auto-Display (nur im Stand).
-        CarConnection(this).type.observe(this) { type ->
-            projecting = type == CarConnection.CONNECTION_TYPE_PROJECTION
-            updatePlayerView()
-        }
+        onBackPressedDispatcher.addCallback(this, backCallback)
 
-        requestNeededPermissions()
-        refreshList()
+        onCarDisplay = isOnCarDisplay()
+        if (!onCarDisplay) requestNeededPermissions()
+
+        // Läuft schon ein Video (z. B. vom Handy gestartet), direkt den Player zeigen
+        if (player.mediaItemCount > 0 && player.isPlaying) showPlayer() else showLibrary()
     }
 
     override fun onStart() {
         super.onStart()
         started = true
-        // Verbindet sich mit dem Wiedergabe-Dienst (Benachrichtigung, Lenkradtasten)
+        onCarDisplay = isOnCarDisplay()
+        playerView.player = player
+        player.addListener(playerListener)
+        // Verbindet sich mit dem Wiedergabe-Dienst, damit der Ton im Hintergrund weiterläuft
         val token = SessionToken(this, ComponentName(this, PlaybackService::class.java))
         controllerFuture = MediaController.Builder(this, token).buildAsync()
-        updatePlayerView()
+        syncMotion()
+        refreshList()
+        updateDriveState()
     }
 
     override fun onStop() {
         started = false
+        syncMotion()
+        player.removeListener(playerListener)
         playerView.player = null
         controllerFuture?.let { MediaController.releaseFuture(it) }
         controllerFuture = null
+        PlayerHolder.savePosition()
         super.onStop()
     }
 
-    private fun updatePlayerView() {
-        if (!started) return
-        if (projecting) {
-            playerView.player = null
-            overlay.visibility = View.VISIBLE
-        } else {
-            playerView.player = PlayerHolder.get(this)
-            overlay.visibility = View.GONE
+    override fun onConfigurationChanged(newConfig: Configuration) {
+        super.onConfigurationChanged(newConfig)
+        onCarDisplay = isOnCarDisplay()
+        syncMotion()
+        updateDriveState()
+    }
+
+    /** Läuft die App gerade auf dem Auto-Display (nicht auf dem Handy-Bildschirm)? */
+    @Suppress("DEPRECATION")
+    private fun isOnCarDisplay(): Boolean {
+        return try {
+            val d: Display? =
+                if (Build.VERSION.SDK_INT >= 30) display else windowManager.defaultDisplay
+            d != null && d.displayId != Display.DEFAULT_DISPLAY
+        } catch (e: Exception) {
+            false
         }
     }
 
+    private fun syncMotion() {
+        val want = started && onCarDisplay
+        if (want && !motionHeld) {
+            MotionState.acquire(this)
+            MotionState.addListener(motionListener)
+            motionHeld = true
+        } else if (!want && motionHeld) {
+            MotionState.removeListener(motionListener)
+            MotionState.release()
+            motionHeld = false
+        }
+    }
+
+    private fun showPlayer() {
+        libraryPanel.visibility = View.GONE
+        playerPanel.visibility = View.VISIBLE
+        backCallback.isEnabled = true
+        window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+        updateDriveState()
+    }
+
+    private fun showLibrary() {
+        playerPanel.visibility = View.GONE
+        libraryPanel.visibility = View.VISIBLE
+        backCallback.isEnabled = false
+        window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+        refreshList()
+    }
+
+    /** Im Auto während der Fahrt: Bild abdecken, Ton läuft weiter. */
+    private fun updateDriveState() {
+        if (!::player.isInitialized) return
+        val block = onCarDisplay && !MotionState.parked
+        if (block && playerPanel.visibility == View.VISIBLE) {
+            playerView.hideController()
+            val title = player.currentMediaItem?.mediaMetadata?.title?.toString()
+            val head = if (title != null) "$title\n\n" else ""
+            driveText.text = head + if (MotionState.hasSignal) {
+                "Fahrmodus: Das Bild ist aus, der Ton läuft weiter.\nSobald das Auto steht, kommt das Bild zurück."
+            } else {
+                "Warte auf GPS-Signal …\nDas Bild erscheint, sobald sicher ist, dass das Auto steht.\n(Standort-Berechtigung für AutoVideo am Handy erlauben.)"
+            }
+            driveOverlay.visibility = View.VISIBLE
+        } else {
+            driveOverlay.visibility = View.GONE
+        }
+        drivePlayPause.text = if (player.isPlaying) "Pause" else "Abspielen"
+    }
+
     private fun refreshList() {
-        val titles = Library.videos(this).map { it.title }
-        listView.adapter = ArrayAdapter(this, android.R.layout.simple_list_item_1, titles)
+        videos = Library.videos(this)
+        emptyText.visibility = if (videos.isEmpty()) View.VISIBLE else View.GONE
+        adapter.notifyDataSetChanged()
+    }
+
+    private fun confirmRemove(position: Int) {
+        val video = videos.getOrNull(position) ?: return
+        AlertDialog.Builder(this)
+            .setTitle("Video entfernen?")
+            .setMessage(video.title + "\n\nDie Datei selbst bleibt auf dem Handy.")
+            .setPositiveButton("Entfernen") { _, _ ->
+                Library.remove(this, video.uri)
+                refreshList()
+            }
+            .setNegativeButton("Abbrechen", null)
+            .show()
     }
 
     private fun collect(dir: DocumentFile, out: MutableList<Pair<Uri, String>>, depth: Int) {
@@ -190,8 +322,7 @@ class MainActivity : ComponentActivity() {
     private fun requestNeededPermissions() {
         val wanted = mutableListOf(
             Manifest.permission.ACCESS_FINE_LOCATION,
-            Manifest.permission.ACCESS_COARSE_LOCATION,
-            CAR_SPEED
+            Manifest.permission.ACCESS_COARSE_LOCATION
         )
         if (Build.VERSION.SDK_INT >= 33) wanted.add(Manifest.permission.POST_NOTIFICATIONS)
         val missing = wanted.filter {
@@ -200,7 +331,30 @@ class MainActivity : ComponentActivity() {
         if (missing.isNotEmpty()) askPermissions.launch(missing.toTypedArray())
     }
 
-    companion object {
-        const val CAR_SPEED = "com.google.android.gms.permission.CAR_SPEED"
+    private fun format(ms: Long): String {
+        val s = ms / 1000
+        val h = s / 3600
+        val m = (s % 3600) / 60
+        val sec = s % 60
+        return if (h > 0) "%d:%02d:%02d".format(h, m, sec) else "%d:%02d".format(m, sec)
+    }
+
+    private inner class VideoAdapter : BaseAdapter() {
+        override fun getCount(): Int = videos.size
+        override fun getItem(position: Int): Any = videos[position]
+        override fun getItemId(position: Int): Long = position.toLong()
+
+        override fun getView(position: Int, convertView: View?, parent: ViewGroup): View {
+            val v = convertView ?: layoutInflater.inflate(R.layout.item_video, parent, false)
+            val video = videos[position]
+            v.findViewById<TextView>(R.id.title).text = video.title
+            val pos = Library.position(this@MainActivity, video.uri)
+            v.findViewById<TextView>(R.id.subtitle).text =
+                if (pos > 0) "Weiter bei " + format(pos) else ""
+            val img = v.findViewById<ImageView>(R.id.thumb)
+            val bmp = Thumbs.get(this@MainActivity, video.uri) { notifyDataSetChanged() }
+            if (bmp != null) img.setImageBitmap(bmp) else img.setImageDrawable(null)
+            return v
+        }
     }
 }
