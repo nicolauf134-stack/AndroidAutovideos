@@ -27,6 +27,7 @@ android {
     signingConfigs {
         create("fixed") {
             storeFile = fixedKeystore
+            storeType = "jks"
             storePassword = "autovideo"
             keyAlias = "autovideo"
             keyPassword = "autovideo"
