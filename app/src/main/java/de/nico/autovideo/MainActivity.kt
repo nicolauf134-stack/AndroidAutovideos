@@ -15,8 +15,10 @@ import android.view.Display
 import android.view.View
 import android.view.ViewGroup
 import android.view.WindowManager
+import android.webkit.WebView
 import android.widget.BaseAdapter
 import android.widget.Button
+import android.widget.FrameLayout
 import android.widget.GridView
 import android.widget.ImageView
 import android.widget.LinearLayout
@@ -45,13 +47,17 @@ class MainActivity : ComponentActivity() {
 
     private lateinit var libraryPanel: LinearLayout
     private lateinit var playerPanel: View
+    private lateinit var webPanel: View
+    private lateinit var webBar: View
     private lateinit var playerView: PlayerView
     private lateinit var backButton: Button
     private lateinit var driveOverlay: View
     private lateinit var driveText: TextView
     private lateinit var drivePlayPause: Button
+    private lateinit var webDesktop: Button
     private lateinit var grid: GridView
     private lateinit var emptyText: TextView
+    private lateinit var tiktok: TikTokWeb
 
     private lateinit var player: Player
     private var controllerFuture: ListenableFuture<MediaController>? = null
@@ -75,6 +81,7 @@ class MainActivity : ComponentActivity() {
 
     private val backCallback = object : OnBackPressedCallback(false) {
         override fun handleOnBackPressed() {
+            if (webPanel.visibility == View.VISIBLE && tiktok.goBack()) return
             showLibrary()
         }
     }
@@ -108,13 +115,25 @@ class MainActivity : ComponentActivity() {
 
         libraryPanel = findViewById(R.id.libraryPanel)
         playerPanel = findViewById(R.id.playerPanel)
+        webPanel = findViewById(R.id.webPanel)
+        webBar = findViewById(R.id.webBar)
         playerView = findViewById(R.id.playerView)
         backButton = findViewById(R.id.backButton)
         driveOverlay = findViewById(R.id.driveOverlay)
         driveText = findViewById(R.id.driveText)
         drivePlayPause = findViewById(R.id.drivePlayPause)
+        webDesktop = findViewById(R.id.webDesktop)
         grid = findViewById(R.id.grid)
         emptyText = findViewById(R.id.emptyText)
+
+        tiktok = TikTokWeb(
+            this,
+            findViewById<WebView>(R.id.webView),
+            findViewById<FrameLayout>(R.id.webContainer)
+        ) { fullscreen ->
+            webBar.visibility = if (fullscreen) View.GONE else View.VISIBLE
+        }
+        updateDesktopLabel()
 
         playerView.setShowBuffering(PlayerView.SHOW_BUFFERING_WHEN_PLAYING)
         playerView.controllerShowTimeoutMs = 3_000
@@ -136,6 +155,7 @@ class MainActivity : ComponentActivity() {
             true
         }
 
+        findViewById<Button>(R.id.tiktokButton).setOnClickListener { showTikTok() }
         findViewById<Button>(R.id.addButton).setOnClickListener {
             pickVideos.launch(arrayOf("video/*"))
         }
@@ -153,6 +173,14 @@ class MainActivity : ComponentActivity() {
             }
         }
         backButton.setOnClickListener { showLibrary() }
+        findViewById<Button>(R.id.webBack).setOnClickListener { showLibrary() }
+        findViewById<Button>(R.id.webReload).setOnClickListener {
+            findViewById<WebView>(R.id.webView).reload()
+        }
+        webDesktop.setOnClickListener {
+            tiktok.desktop = !tiktok.desktop
+            updateDesktopLabel()
+        }
         findViewById<Button>(R.id.driveBack).setOnClickListener { showLibrary() }
         drivePlayPause.setOnClickListener { PlayerHolder.togglePlay(this) }
 
@@ -177,6 +205,11 @@ class MainActivity : ComponentActivity() {
         syncMotion()
         refreshList()
         updateDriveState()
+    }
+
+    override fun onResume() {
+        super.onResume()
+        if (webPanel.visibility == View.VISIBLE) tiktok.resume()
     }
 
     override fun onStop() {
@@ -315,34 +348,59 @@ class MainActivity : ComponentActivity() {
     // ---------- Ansichten ----------
 
     private fun showPlayer() {
+        if (webPanel.visibility == View.VISIBLE) tiktok.pause()
         libraryPanel.visibility = View.GONE
+        webPanel.visibility = View.GONE
         playerPanel.visibility = View.VISIBLE
         backCallback.isEnabled = true
         window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
         updateDriveState()
     }
 
-    private fun showLibrary() {
+    private fun showTikTok() {
+        if (player.isPlaying) player.pause()
+        libraryPanel.visibility = View.GONE
         playerPanel.visibility = View.GONE
+        webPanel.visibility = View.VISIBLE
+        backCallback.isEnabled = true
+        window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+        tiktok.resume()
+        tiktok.openIfEmpty()
+        updateDriveState()
+    }
+
+    private fun showLibrary() {
+        if (webPanel.visibility == View.VISIBLE) tiktok.pause()
+        playerPanel.visibility = View.GONE
+        webPanel.visibility = View.GONE
         libraryPanel.visibility = View.VISIBLE
         backCallback.isEnabled = false
         window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
         refreshList()
+        updateDriveState()
+    }
+
+    private fun updateDesktopLabel() {
+        webDesktop.text = if (tiktok.desktop) "Ansicht: Desktop" else "Ansicht: Handy"
     }
 
     /** Im Auto während der Fahrt: Bild abdecken, Ton läuft weiter. */
     private fun updateDriveState() {
         if (!::player.isInitialized) return
+        val inPlayer = playerPanel.visibility == View.VISIBLE
+        val inWeb = webPanel.visibility == View.VISIBLE
         val block = onCarDisplay && !MotionState.parked
-        if (block && playerPanel.visibility == View.VISIBLE) {
-            playerView.hideController()
-            val title = player.currentMediaItem?.mediaMetadata?.title?.toString()
+        if (block && (inPlayer || inWeb)) {
+            if (inPlayer) playerView.hideController()
+            val title = if (inWeb) "TikTok"
+            else player.currentMediaItem?.mediaMetadata?.title?.toString()
             val head = if (title != null) "$title\n\n" else ""
             driveText.text = head + if (MotionState.hasSignal) {
                 "Fahrmodus: Das Bild ist aus, der Ton läuft weiter.\nSobald das Auto steht, kommt das Bild zurück."
             } else {
                 "Warte auf GPS-Signal …\nDas Bild erscheint, sobald sicher ist, dass das Auto steht.\n(Standort-Berechtigung für AutoVideo am Handy erlauben.)"
             }
+            drivePlayPause.visibility = if (inPlayer) View.VISIBLE else View.GONE
             driveOverlay.visibility = View.VISIBLE
         } else {
             driveOverlay.visibility = View.GONE
