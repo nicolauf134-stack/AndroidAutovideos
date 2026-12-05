@@ -114,6 +114,18 @@ object PlayerHolder {
         p.play()
     }
 
+    /** Spielt eine bestimmte (z. B. gefilterte) Liste ab Video [index]. */
+    fun playList(context: Context, list: List<Library.Video>, index: Int, fromStart: Boolean = false) {
+        val p = get(context)
+        if (index !in list.indices) return
+        savePosition()
+        val items = list.map { Library.toMediaItem(it) }
+        val start = if (fromStart) 0L else Library.position(context, items[index].mediaId)
+        p.setMediaItems(items, index, start)
+        p.prepare()
+        p.play()
+    }
+
     fun resumeLast(context: Context) {
         val items = Library.mediaItems(context)
         if (items.isEmpty()) return

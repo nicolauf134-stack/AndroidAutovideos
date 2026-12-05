@@ -5,6 +5,7 @@ import android.content.Context
 import android.content.Intent
 import android.graphics.Bitmap
 import android.graphics.Color
+import android.net.Uri
 import android.os.Handler
 import android.os.Looper
 import android.os.Message
@@ -17,34 +18,45 @@ import android.webkit.WebResourceRequest
 import android.webkit.WebSettings
 import android.webkit.WebView
 import android.webkit.WebViewClient
-import android.widget.Button
 import android.widget.FrameLayout
 import androidx.webkit.WebSettingsCompat
 import androidx.webkit.WebViewFeature
 
 /**
- * TikTok als Webseite in einer eingebauten Webansicht (wie AA Browser).
- * Anmeldung bleibt über Cookies gespeichert. Videos lassen sich im Vollbild zeigen.
+ * Eingebaute Webansicht (wie AA Browser) – für TikTok und den freien Browser.
  *
- * Damit die Anmeldung nicht in einem schwarzen Bild endet:
- * - Die Webansicht gibt sich als normales Chrome aus (Kennung ohne "wv",
- *   kein "X-Requested-With"-Header), sonst blockieren TikTok und Google den Login.
- * - Anmelde-Fenster (Google, Facebook, Apple …) öffnen sich als eigenes Fenster
- *   über der Seite und schließen sich danach wieder.
- * - Bleibt die Seite nach dem Login leer, wird automatisch die Startseite geladen.
- * - Stürzt der Seiten-Prozess ab (z. B. zu wenig Speicher), wird die Webansicht neu aufgebaut.
+ * - Gibt sich als normales Chrome aus (Kennung ohne "wv", kein "X-Requested-With"),
+ *   sonst blockieren TikTok, Google & Co. oft den Login.
+ * - Anmelde-Fenster (Google, Facebook, Apple …) öffnen sich als eigenes Fenster.
+ * - Videos im Vollbild, Bildgröße Normal / Groß / Füllen / Strecken.
+ * - Stürzt der Seiten-Prozess ab, wird die Webansicht neu aufgebaut (Login bleibt).
+ *
+ * [key] trennt die Einstellungen (z. B. "tiktok", "browser").
+ * [autoRecover]: leere Seiten nach dem Laden automatisch durch die Startseite ersetzen.
  */
-class TikTokWeb(
+class WebScreen(
     private val context: Context,
     initialWebView: WebView,
     private val container: FrameLayout,
-    private val onFullscreenChanged: (Boolean) -> Unit
+    val home: String,
+    private val key: String,
+    private val autoRecover: Boolean,
+    private val onFullscreenChanged: (Boolean) -> Unit,
+    private val onUrlChanged: (String?) -> Unit = {}
 ) {
     companion object {
-        const val HOME = "https://www.tiktok.com/foryou"
         private const val BLANK_CHECK_MS = 5_000L
         private const val CHROME_FALLBACK = "131.0.0.0"
         private const val POPUP_SETTLE_MS = 4_000L
+
+        /** Bildgrößen für Webvideos. */
+        val FILL_NAMES = arrayOf(
+            "Normal (wie die Seite)",
+            "Groß (ganzes Video, maximal)",
+            "Füllen (bis zum Rand, Ränder abgeschnitten)",
+            "Strecken (ganzer Bildschirm, verzerrt)"
+        )
+        val FILL_SHORT = arrayOf("Normal", "Groß", "Füllen", "Strecken")
 
         /** Seiten, auf denen gerade eine Anmeldung läuft: dort nie automatisch wegnavigieren. */
         private val LOGIN_HINTS = listOf(
@@ -62,6 +74,7 @@ class TikTokWeb(
         private set
 
     private val handler = Handler(Looper.getMainLooper())
+    private val homeHost: String = (Uri.parse(home).host ?: "").removePrefix("www.")
     private var customView: View? = null
     private var customCallback: WebChromeClient.CustomViewCallback? = null
     private var popup: WebView? = null
@@ -70,19 +83,19 @@ class TikTokWeb(
     private val desktopUa: String
 
     var desktop: Boolean
-        get() = prefs().getBoolean("tiktok_desktop", false)
+        get() = prefs().getBoolean("${key}_desktop", false)
         set(value) {
-            prefs().edit().putBoolean("tiktok_desktop", value).apply()
+            prefs().edit().putBoolean("${key}_desktop", value).apply()
             webView.settings.userAgentString = userAgent()
             blankRetries = 0
             webView.reload()
         }
 
-    /** Bildgröße: 0 = Normal (wie TikTok), 1 = Groß (ganzes Video, maximal), 2 = Füllen (bis zum Rand). */
+    /** 0 = Normal, 1 = Groß, 2 = Füllen, 3 = Strecken. */
     var fillMode: Int
-        get() = prefs().getInt("tiktok_fill", 0)
+        get() = prefs().getInt("${key}_fill", 0).coerceIn(0, 3)
         set(value) {
-            prefs().edit().putInt("tiktok_fill", value).apply()
+            prefs().edit().putInt("${key}_fill", value).apply()
             applyFill()
         }
 
@@ -105,23 +118,6 @@ class TikTokWeb(
 
         CookieManager.getInstance().setAcceptCookie(true)
         configure(webView, isPopup = false)
-
-        // Knopf "Bild: …" in der Leiste: Normal → Groß → Füllen
-        container.rootView.findViewById<Button>(R.id.webFill)?.let { button ->
-            updateFillLabel(button)
-            button.setOnClickListener {
-                fillMode = (fillMode + 1) % 3
-                updateFillLabel(button)
-            }
-        }
-    }
-
-    private fun updateFillLabel(button: Button) {
-        button.text = when (fillMode) {
-            1 -> "Bild: Groß"
-            2 -> "Bild: Füllen"
-            else -> "Bild: Normal"
-        }
     }
 
     private fun userAgent() = if (desktop) desktopUa else mobileUa
@@ -137,8 +133,9 @@ class TikTokWeb(
         s.mediaPlaybackRequiresUserGesture = false
         s.loadWithOverviewMode = true
         s.useWideViewPort = true
-        s.builtInZoomControls = false
-        s.setSupportZoom(false)
+        s.builtInZoomControls = !isPopup && key != "tiktok"
+        s.displayZoomControls = false
+        s.setSupportZoom(key != "tiktok")
         s.mixedContentMode = WebSettings.MIXED_CONTENT_COMPATIBILITY_MODE
         // Für Anmelde-Fenster (window.open)
         s.javaScriptCanOpenWindowsAutomatically = true
@@ -182,21 +179,29 @@ class TikTokWeb(
                     }
                     return true
                 }
-                // snssdk…, tiktok:// usw. wollen die TikTok-App öffnen: ignorieren
+                // snssdk…, tiktok://, vnd.youtube: usw. wollen eine andere App öffnen: ignorieren
                 else -> return true
             }
         }
 
         override fun onPageStarted(view: WebView, url: String?, favicon: Bitmap?) {
             super.onPageStarted(view, url, favicon)
-            if (!isPopup) handler.removeCallbacks(blankCheck)
+            if (!isPopup) {
+                handler.removeCallbacks(blankCheck)
+                onUrlChanged(url)
+            }
+        }
+
+        override fun doUpdateVisitedHistory(view: WebView, url: String?, isReload: Boolean) {
+            super.doUpdateVisitedHistory(view, url, isReload)
+            if (!isPopup) onUrlChanged(url)
         }
 
         override fun onPageFinished(view: WebView, url: String?) {
             CookieManager.getInstance().flush()
             if (!isPopup) {
                 handler.removeCallbacks(blankCheck)
-                handler.postDelayed(blankCheck, BLANK_CHECK_MS)
+                if (autoRecover) handler.postDelayed(blankCheck, BLANK_CHECK_MS)
                 applyFill()
             }
         }
@@ -207,7 +212,7 @@ class TikTokWeb(
         ): Boolean {
             // Ohne das stürzt die ganze App ab bzw. es bleibt schwarz
             if (isPopup) {
-                closePopup(reloadHome = true)
+                closePopup()
             } else {
                 rebuildWebView()
             }
@@ -222,7 +227,7 @@ class TikTokWeb(
             isUserGesture: Boolean,
             resultMsg: Message
         ): Boolean {
-            closePopup(reloadHome = false)
+            closePopup()
             val child = WebView(context)
             configure(child, isPopup = true)
             container.addView(
@@ -239,17 +244,18 @@ class TikTokWeb(
 
         override fun onCloseWindow(window: WebView) {
             if (window === popup) {
-                // Anmelde-Fenster ist fertig. Die Hauptseite schließt den Login jetzt selbst ab
-                // (sie bekommt die Daten vom Fenster) – NICHT sofort neu laden, sonst wird das
-                // abgebrochen und man ist wieder abgemeldet. Nur falls sie danach auf der
-                // Login-Seite hängen bleibt, zur Startseite wechseln.
-                closePopup(reloadHome = false)
-                handler.postDelayed({
-                    if (popup == null && isLoginUrl(webView.url)) {
-                        CookieManager.getInstance().flush()
-                        webView.loadUrl(HOME)
-                    }
-                }, POPUP_SETTLE_MS)
+                // Anmelde-Fenster ist fertig. Die Hauptseite schließt den Login selbst ab –
+                // NICHT sofort neu laden, sonst wird das abgebrochen. Nur falls sie danach
+                // auf der Login-Seite hängen bleibt, zur Startseite wechseln.
+                closePopup()
+                if (autoRecover) {
+                    handler.postDelayed({
+                        if (popup == null && isLoginUrl(webView.url)) {
+                            CookieManager.getInstance().flush()
+                            webView.loadUrl(home)
+                        }
+                    }, POPUP_SETTLE_MS)
+                }
             }
         }
 
@@ -273,17 +279,18 @@ class TikTokWeb(
         }
     }
 
-    // ---------- Bildgröße (Normal / Groß / Füllen) ----------
+    // ---------- Bildgröße (Normal / Groß / Füllen / Strecken) ----------
 
     /**
-     * Legt eine Leinwand über die ganze Seite und malt darauf das gerade laufende Video,
-     * je nach Modus so groß wie möglich (ganzes Bild) oder randlos (Ränder werden abgeschnitten).
-     * Die Leinwand lässt alle Berührungen durch: Wischen, Tippen zum Pausieren usw. gehen weiter.
+     * Legt eine Leinwand über die ganze Seite und malt darauf das gerade laufende Video
+     * in der gewählten Größe. Die Leinwand lässt alle Berührungen durch:
+     * Wischen, Tippen zum Pausieren usw. funktionieren weiter.
      */
     fun applyFill() {
         val mode = when (fillMode) {
             1 -> "'fit'"
             2 -> "'fill'"
+            3 -> "'stretch'"
             else -> "'normal'"
         }
         webView.evaluateJavascript(FILL_JS.replace("MODE", mode), null)
@@ -295,8 +302,8 @@ class TikTokWeb(
             var c = document.createElement('canvas');
             c.style.cssText = 'position:fixed;left:0;top:0;width:100vw;height:100vh;' +
               'z-index:2147483647;pointer-events:none;background:#000;display:none';
-            var ctx = c.getContext('2d');
-            var st = { mode: 'normal' };
+            var ctx = c.getContext('2d', { alpha: false });
+            var st = { mode: 'normal', running: false, v: null, picked: 0, token: 0 };
             window.__av = st;
             var pick = function() {
               var vs = document.querySelectorAll('video');
@@ -312,29 +319,57 @@ class TikTokWeb(
               }
               return best;
             };
-            var frame = function() {
-              requestAnimationFrame(frame);
-              if (st.mode === 'normal') {
-                if (c.style.display !== 'none') c.style.display = 'none';
-                return;
-              }
-              if (!c.isConnected && document.documentElement) document.documentElement.appendChild(c);
-              var v = pick();
-              if (!v) { c.style.display = 'none'; return; }
-              c.style.display = 'block';
-              var dpr = window.devicePixelRatio || 1;
+            var draw = function(v) {
+              // Höchstens 1,5-fache Pixeldichte: spart viel Rechenzeit, sieht kaum anders aus
+              var dpr = Math.min(window.devicePixelRatio || 1, 1.5);
               var W = Math.round(innerWidth * dpr), H = Math.round(innerHeight * dpr);
               if (c.width !== W || c.height !== H) { c.width = W; c.height = H; }
-              var vw = v.videoWidth, vh = v.videoHeight;
-              var s = st.mode === 'fill' ? Math.max(W / vw, H / vh) : Math.min(W / vw, H / vh);
-              var dw = vw * s, dh = vh * s;
+              var vw = v.videoWidth, vh = v.videoHeight, dw, dh;
+              if (st.mode === 'stretch') { dw = W; dh = H; }
+              else {
+                var s = st.mode === 'fill' ? Math.max(W / vw, H / vh) : Math.min(W / vw, H / vh);
+                dw = vw * s; dh = vh * s;
+              }
               ctx.fillStyle = '#000';
               ctx.fillRect(0, 0, W, H);
               try { ctx.drawImage(v, (W - dw) / 2, (H - dh) / 2, dw, dh); } catch (e) {}
             };
-            requestAnimationFrame(frame);
+            // Nur zeichnen, wenn das Video wirklich ein neues Bild hat (statt 60x pro Sekunde)
+            var schedule = function(v) {
+              var t = ++st.token;
+              var go = function() { if (t === st.token) loop(); };
+              var playing = v && !v.paused;
+              if (playing && v.requestVideoFrameCallback) v.requestVideoFrameCallback(go);
+              setTimeout(go, playing ? (v.requestVideoFrameCallback ? 300 : 40) : 250);
+            };
+            var loop = function() {
+              if (st.mode === 'normal') {
+                st.running = false;
+                c.style.display = 'none';
+                return;
+              }
+              var now = Date.now();
+              if (!st.v || !st.v.isConnected || st.v.paused || now - st.picked > 700) {
+                st.v = pick();
+                st.picked = now;
+              }
+              var v = st.v;
+              if (!v) {
+                c.style.display = 'none';
+                schedule(null);
+                return;
+              }
+              if (!c.isConnected && document.documentElement) document.documentElement.appendChild(c);
+              if (c.style.display !== 'block') c.style.display = 'block';
+              draw(v);
+              schedule(v);
+            };
+            st.start = function() {
+              if (!st.running) { st.running = true; loop(); }
+            };
           }
           window.__av.mode = MODE;
+          if (window.__av.mode !== 'normal') window.__av.start();
         })();
     """.trimIndent()
 
@@ -346,9 +381,9 @@ class TikTokWeb(
      */
     private val blankCheck = Runnable {
         if (popup != null || customView != null) return@Runnable
-        // Während einer Anmeldung nichts anfassen, sonst wird sie abgebrochen
+        // Während einer Anmeldung oder auf fremden Seiten nichts anfassen
         val current = webView.url
-        if (isLoginUrl(current) || (current != null && !current.contains("tiktok.com"))) {
+        if (isLoginUrl(current) || (current != null && !current.contains(homeHost))) {
             return@Runnable
         }
         val js = """
@@ -363,7 +398,7 @@ class TikTokWeb(
         webView.evaluateJavascript(js) { result ->
             if (result?.contains("blank") == true && blankRetries < 2) {
                 blankRetries++
-                webView.loadUrl(HOME)
+                webView.loadUrl(home)
             } else if (result?.contains("ok") == true) {
                 blankRetries = 0
             }
@@ -372,7 +407,7 @@ class TikTokWeb(
 
     // ---------- Hilfen ----------
 
-    private fun closePopup(reloadHome: Boolean) {
+    private fun closePopup() {
         val p = popup ?: return
         popup = null
         container.removeView(p)
@@ -382,18 +417,15 @@ class TikTokWeb(
         } catch (e: Exception) {
         }
         CookieManager.getInstance().flush()
-        if (reloadHome) {
-            blankRetries = 0
-            webView.loadUrl(HOME)
-        }
     }
 
     /** Neue Webansicht anlegen, wenn der Seiten-Prozess abgestürzt ist. Login bleibt (Cookies). */
     private fun rebuildWebView() {
         handler.removeCallbacks(blankCheck)
         exitFullscreen()
-        closePopup(reloadHome = false)
+        closePopup()
         val old = webView
+        val lastUrl = old.url
         val params = old.layoutParams
         val index = container.indexOfChild(old)
         container.removeView(old)
@@ -407,7 +439,7 @@ class TikTokWeb(
         container.addView(fresh, if (index >= 0) index else 0, params)
         webView = fresh
         blankRetries = 0
-        fresh.loadUrl(HOME)
+        fresh.loadUrl(if (!lastUrl.isNullOrEmpty() && !autoRecover) lastUrl else home)
     }
 
     fun exitFullscreen(): Boolean {
@@ -421,19 +453,28 @@ class TikTokWeb(
     }
 
     fun openIfEmpty() {
-        if (webView.url.isNullOrEmpty()) webView.loadUrl(HOME)
+        if (webView.url.isNullOrEmpty()) webView.loadUrl(home)
     }
 
-    /**
-     * "Neu laden": Auf einer leeren oder fremden Seite direkt zur Startseite,
-     * sonst die aktuelle Seite neu laden.
-     */
+    fun load(url: String) {
+        closePopup()
+        blankRetries = 0
+        webView.loadUrl(url)
+    }
+
+    fun currentUrl(): String? = webView.url
+
+    fun currentTitle(): String? = webView.title
+
+    /** Neu laden: auf leeren/fremden Seiten (bei TikTok) zur Startseite, sonst die Seite neu laden. */
     fun reload() {
-        closePopup(reloadHome = false)
+        closePopup()
         blankRetries = 0
         val url = webView.url
-        if (url.isNullOrEmpty() || url.startsWith("about:") || !url.contains("tiktok.com")) {
-            webView.loadUrl(HOME)
+        if (url.isNullOrEmpty() || url.startsWith("about:") ||
+            (autoRecover && !url.contains(homeHost))
+        ) {
+            webView.loadUrl(home)
         } else {
             webView.reload()
         }
@@ -461,7 +502,7 @@ class TikTokWeb(
     fun goBack(): Boolean {
         if (exitFullscreen()) return true
         popup?.let {
-            if (it.canGoBack()) it.goBack() else closePopup(reloadHome = false)
+            if (it.canGoBack()) it.goBack() else closePopup()
             return true
         }
         if (webView.canGoBack()) {

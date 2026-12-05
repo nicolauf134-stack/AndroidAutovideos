@@ -55,8 +55,33 @@ object Library {
 
     fun remove(c: Context, uri: String) {
         store(c, videos(c).filter { it.uri != uri })
-        prefs(c).edit().remove("pos_$uri").apply()
+        setFavorite(c, uri, false)
+        prefs(c).edit().remove("pos_$uri").remove("played_$uri").apply()
     }
+
+    // ---------- Favoriten ----------
+
+    fun favorites(c: Context): Set<String> =
+        prefs(c).getStringSet("favs", null)?.toSet() ?: emptySet()
+
+    fun isFavorite(c: Context, id: String): Boolean = id in favorites(c)
+
+    fun setFavorite(c: Context, id: String, fav: Boolean) {
+        val set = favorites(c).toMutableSet()
+        if (fav) set.add(id) else set.remove(id)
+        prefs(c).edit().putStringSet("favs", set).apply()
+    }
+
+    /** Schaltet Favorit um und gibt den neuen Zustand zurück. */
+    fun toggleFavorite(c: Context, id: String): Boolean {
+        val now = !isFavorite(c, id)
+        setFavorite(c, id, now)
+        return now
+    }
+
+    // ---------- Zuletzt gesehen ----------
+
+    fun lastPlayed(c: Context, id: String): Long = prefs(c).getLong("played_$id", 0L)
 
     fun position(c: Context, id: String): Long = prefs(c).getLong("pos_$id", 0L)
 
@@ -67,7 +92,10 @@ object Library {
     fun last(c: Context): String? = prefs(c).getString("last", null)
 
     fun setLast(c: Context, id: String) {
-        prefs(c).edit().putString("last", id).apply()
+        prefs(c).edit()
+            .putString("last", id)
+            .putLong("played_$id", System.currentTimeMillis())
+            .apply()
     }
 
     fun toMediaItem(v: Video): MediaItem {

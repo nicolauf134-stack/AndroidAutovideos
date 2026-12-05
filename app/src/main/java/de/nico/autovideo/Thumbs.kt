@@ -28,6 +28,9 @@ object Thumbs {
     private val executor = Executors.newSingleThreadExecutor()
     private val main = Handler(Looper.getMainLooper())
 
+    /** Nur aus dem Zwischenspeicher, ohne zu laden. */
+    fun peek(uri: String): Bitmap? = cache.get(uri)
+
     /** Liefert das Bild sofort, falls vorhanden. Sonst wird es geladen und [onReady] gerufen. */
     fun get(context: Context, uri: String, onReady: () -> Unit): Bitmap? {
         cache.get(uri)?.let { return it }
