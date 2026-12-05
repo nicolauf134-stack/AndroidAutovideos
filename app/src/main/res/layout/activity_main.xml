@@ -116,11 +116,16 @@
         android:orientation="vertical"
         android:visibility="gone">
 
-        <LinearLayout
+        <HorizontalScrollView
             android:id="@+id/webBar"
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
             android:background="#121212"
+            android:scrollbars="none">
+
+        <LinearLayout
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
             android:orientation="horizontal"
             android:padding="2dp">
 
@@ -143,7 +148,15 @@
                 android:layout_height="wrap_content"
                 android:layout_marginStart="4dp"
                 android:text="Ansicht: Handy" />
+
+            <Button
+                android:id="@+id/webFill"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:layout_marginStart="4dp"
+                android:text="Bild: Normal" />
         </LinearLayout>
+        </HorizontalScrollView>
 
         <FrameLayout
             android:id="@+id/webContainer"

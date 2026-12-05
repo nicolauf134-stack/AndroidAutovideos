@@ -17,6 +17,7 @@ import android.webkit.WebResourceRequest
 import android.webkit.WebSettings
 import android.webkit.WebView
 import android.webkit.WebViewClient
+import android.widget.Button
 import android.widget.FrameLayout
 import androidx.webkit.WebSettingsCompat
 import androidx.webkit.WebViewFeature
@@ -65,6 +66,14 @@ class TikTokWeb(
             webView.reload()
         }
 
+    /** Bildgröße: 0 = Normal (wie TikTok), 1 = Groß (ganzes Video, maximal), 2 = Füllen (bis zum Rand). */
+    var fillMode: Int
+        get() = prefs().getInt("tiktok_fill", 0)
+        set(value) {
+            prefs().edit().putInt("tiktok_fill", value).apply()
+            applyFill()
+        }
+
     private fun prefs() =
         context.applicationContext.getSharedPreferences("settings", Context.MODE_PRIVATE)
 
@@ -84,6 +93,23 @@ class TikTokWeb(
 
         CookieManager.getInstance().setAcceptCookie(true)
         configure(webView, isPopup = false)
+
+        // Knopf "Bild: …" in der Leiste: Normal → Groß → Füllen
+        container.rootView.findViewById<Button>(R.id.webFill)?.let { button ->
+            updateFillLabel(button)
+            button.setOnClickListener {
+                fillMode = (fillMode + 1) % 3
+                updateFillLabel(button)
+            }
+        }
+    }
+
+    private fun updateFillLabel(button: Button) {
+        button.text = when (fillMode) {
+            1 -> "Bild: Groß"
+            2 -> "Bild: Füllen"
+            else -> "Bild: Normal"
+        }
     }
 
     private fun userAgent() = if (desktop) desktopUa else mobileUa
@@ -159,6 +185,7 @@ class TikTokWeb(
             if (!isPopup) {
                 handler.removeCallbacks(blankCheck)
                 handler.postDelayed(blankCheck, BLANK_CHECK_MS)
+                applyFill()
             }
         }
 
@@ -224,6 +251,71 @@ class TikTokWeb(
             exitFullscreen()
         }
     }
+
+    // ---------- Bildgröße (Normal / Groß / Füllen) ----------
+
+    /**
+     * Legt eine Leinwand über die ganze Seite und malt darauf das gerade laufende Video,
+     * je nach Modus so groß wie möglich (ganzes Bild) oder randlos (Ränder werden abgeschnitten).
+     * Die Leinwand lässt alle Berührungen durch: Wischen, Tippen zum Pausieren usw. gehen weiter.
+     */
+    fun applyFill() {
+        val mode = when (fillMode) {
+            1 -> "'fit'"
+            2 -> "'fill'"
+            else -> "'normal'"
+        }
+        webView.evaluateJavascript(FILL_JS.replace("MODE", mode), null)
+    }
+
+    private val FILL_JS = """
+        (function(){
+          if (!window.__av) {
+            var c = document.createElement('canvas');
+            c.style.cssText = 'position:fixed;left:0;top:0;width:100vw;height:100vh;' +
+              'z-index:2147483647;pointer-events:none;background:#000;display:none';
+            var ctx = c.getContext('2d');
+            var st = { mode: 'normal' };
+            window.__av = st;
+            var pick = function() {
+              var vs = document.querySelectorAll('video');
+              var best = null, score = -1, W = innerWidth, H = innerHeight;
+              for (var i = 0; i < vs.length; i++) {
+                var v = vs[i];
+                if (v.readyState < 2 || !v.videoWidth) continue;
+                var r = v.getBoundingClientRect();
+                var w = Math.max(0, Math.min(r.right, W) - Math.max(r.left, 0));
+                var h = Math.max(0, Math.min(r.bottom, H) - Math.max(r.top, 0));
+                var sc = w * h + (v.paused ? 0 : 1e9);
+                if (sc > score) { score = sc; best = v; }
+              }
+              return best;
+            };
+            var frame = function() {
+              requestAnimationFrame(frame);
+              if (st.mode === 'normal') {
+                if (c.style.display !== 'none') c.style.display = 'none';
+                return;
+              }
+              if (!c.isConnected && document.documentElement) document.documentElement.appendChild(c);
+              var v = pick();
+              if (!v) { c.style.display = 'none'; return; }
+              c.style.display = 'block';
+              var dpr = window.devicePixelRatio || 1;
+              var W = Math.round(innerWidth * dpr), H = Math.round(innerHeight * dpr);
+              if (c.width !== W || c.height !== H) { c.width = W; c.height = H; }
+              var vw = v.videoWidth, vh = v.videoHeight;
+              var s = st.mode === 'fill' ? Math.max(W / vw, H / vh) : Math.min(W / vw, H / vh);
+              var dw = vw * s, dh = vh * s;
+              ctx.fillStyle = '#000';
+              ctx.fillRect(0, 0, W, H);
+              try { ctx.drawImage(v, (W - dw) / 2, (H - dh) / 2, dw, dh); } catch (e) {}
+            };
+            requestAnimationFrame(frame);
+          }
+          window.__av.mode = MODE;
+        })();
+    """.trimIndent()
 
     // ---------- Schwarzes Bild erkennen ----------
 
@@ -326,6 +418,7 @@ class TikTokWeb(
     fun resume() {
         webView.onResume()
         webView.resumeTimers()
+        applyFill()
     }
 
     /** Videos auf der Seite anhalten (z. B. beim Wechsel zur Videoliste). */
