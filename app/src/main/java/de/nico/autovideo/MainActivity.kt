@@ -10,6 +10,7 @@ import android.net.Uri
 import android.os.Build
 import android.os.Bundle
 import android.provider.OpenableColumns
+import android.provider.Settings
 import android.view.Display
 import android.view.View
 import android.view.ViewGroup
@@ -26,7 +27,6 @@ import androidx.activity.OnBackPressedCallback
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.annotation.OptIn
 import androidx.core.content.ContextCompat
-import androidx.documentfile.provider.DocumentFile
 import androidx.media3.common.MediaItem
 import androidx.media3.common.Player
 import androidx.media3.common.util.UnstableApi
@@ -34,6 +34,7 @@ import androidx.media3.session.MediaController
 import androidx.media3.session.SessionToken
 import androidx.media3.ui.PlayerView
 import com.google.common.util.concurrent.ListenableFuture
+import java.io.File
 
 /**
  * Eine Activity für Handy und Auto-Display (wie AA Browser).
@@ -78,6 +79,7 @@ class MainActivity : ComponentActivity() {
         }
     }
 
+    // Einzelne Videos über die normale Dateiauswahl
     private val pickVideos =
         registerForActivityResult(ActivityResultContracts.OpenMultipleDocuments()) { uris ->
             val items = ArrayList<Pair<Uri, String>>()
@@ -92,37 +94,6 @@ class MainActivity : ComponentActivity() {
             }
             Library.addAll(this, items)
             refreshList()
-        }
-
-    // Ganzen Ordner (mit Unterordnern) nach Videos durchsuchen
-    private val pickFolder =
-        registerForActivityResult(ActivityResultContracts.OpenDocumentTree()) { tree ->
-            if (tree == null) return@registerForActivityResult
-            try {
-                contentResolver.takePersistableUriPermission(
-                    tree, Intent.FLAG_GRANT_READ_URI_PERMISSION
-                )
-            } catch (e: SecurityException) {
-            }
-            Toast.makeText(this, "Suche Videos …", Toast.LENGTH_SHORT).show()
-            val app = applicationContext
-            Thread {
-                val found = ArrayList<Pair<Uri, String>>()
-                try {
-                    DocumentFile.fromTreeUri(app, tree)?.let { collect(it, found, 0) }
-                } catch (e: Exception) {
-                }
-                runOnUiThread {
-                    val added = Library.addAll(app, found)
-                    refreshList()
-                    Toast.makeText(
-                        this,
-                        if (found.isEmpty()) "Keine Videos in diesem Ordner gefunden"
-                        else "$added neue Videos hinzugefügt",
-                        Toast.LENGTH_LONG
-                    ).show()
-                }
-            }.start()
         }
 
     private val askPermissions =
@@ -169,7 +140,17 @@ class MainActivity : ComponentActivity() {
             pickVideos.launch(arrayOf("video/*"))
         }
         findViewById<Button>(R.id.addFolderButton).setOnClickListener {
-            pickFolder.launch(null)
+            if (ensureStorageAccess()) browse(Storage.root())
+        }
+        findViewById<Button>(R.id.scanButton).setOnClickListener {
+            if (ensureStorageAccess()) {
+                AlertDialog.Builder(this)
+                    .setTitle("Ganzes Handy durchsuchen?")
+                    .setMessage("Findet alle Videos, auch versteckte und solche in .nomedia-Ordnern, und fügt sie der Liste hinzu.")
+                    .setPositiveButton("Suchen") { _, _ -> importFolder(Storage.root()) }
+                    .setNegativeButton("Abbrechen", null)
+                    .show()
+            }
         }
         backButton.setOnClickListener { showLibrary() }
         findViewById<Button>(R.id.driveBack).setOnClickListener { showLibrary() }
@@ -241,6 +222,83 @@ class MainActivity : ComponentActivity() {
         }
     }
 
+    // ---------- Speicherzugriff (auch versteckte / .nomedia-Videos) ----------
+
+    /** Prüft „Zugriff auf alle Dateien“ und fragt ihn sonst an. */
+    private fun ensureStorageAccess(): Boolean {
+        if (Storage.hasAccess(this)) return true
+        if (Build.VERSION.SDK_INT >= 30) {
+            Toast.makeText(
+                this,
+                "Bitte „Zugriff auf alle Dateien“ für AutoVideo erlauben, dann zurück und nochmal tippen.",
+                Toast.LENGTH_LONG
+            ).show()
+            try {
+                startActivity(
+                    Intent(
+                        Settings.ACTION_MANAGE_APP_ALL_FILES_ACCESS_PERMISSION,
+                        Uri.parse("package:$packageName")
+                    )
+                )
+            } catch (e: Exception) {
+                try {
+                    startActivity(Intent(Settings.ACTION_MANAGE_ALL_FILES_ACCESS_PERMISSION))
+                } catch (e2: Exception) {
+                }
+            }
+        } else {
+            askPermissions.launch(arrayOf(Manifest.permission.READ_EXTERNAL_STORAGE))
+        }
+        return false
+    }
+
+    /** Eigene Ordnerauswahl, die auch versteckte Ordner zeigt. */
+    private fun browse(dir: File) {
+        val root = Storage.root()
+        val subs = Storage.subfolders(dir)
+        val labels = ArrayList<String>()
+        val atRoot = dir.absolutePath == root.absolutePath
+        if (!atRoot) labels.add("⬆  Eine Ebene höher")
+        for (s in subs) labels.add("📁  " + s.name)
+        val path = dir.absolutePath.removePrefix(root.absolutePath).ifEmpty { "/" }
+        val count = Storage.videoCount(dir)
+        AlertDialog.Builder(this)
+            .setTitle("$path  ($count Videos direkt hier)")
+            .setItems(labels.toTypedArray()) { _, which ->
+                if (!atRoot && which == 0) {
+                    browse(dir.parentFile ?: root)
+                } else {
+                    browse(subs[if (atRoot) which else which - 1])
+                }
+            }
+            .setPositiveButton("Diesen Ordner übernehmen") { _, _ -> importFolder(dir) }
+            .setNegativeButton("Abbrechen", null)
+            .show()
+    }
+
+    /** Sucht alle Videos im Ordner samt Unterordnern (auch versteckte) und fügt sie hinzu. */
+    private fun importFolder(dir: File) {
+        Toast.makeText(this, "Suche Videos …", Toast.LENGTH_SHORT).show()
+        val app = applicationContext
+        Thread {
+            val found = ArrayList<File>()
+            Storage.scan(dir, found)
+            val items = found.map { Uri.fromFile(it) to Storage.title(it) }
+            runOnUiThread {
+                val added = Library.addAll(app, items)
+                refreshList()
+                Toast.makeText(
+                    this,
+                    if (found.isEmpty()) "Keine Videos gefunden"
+                    else "${found.size} Videos gefunden, $added neu hinzugefügt",
+                    Toast.LENGTH_LONG
+                ).show()
+            }
+        }.start()
+    }
+
+    // ---------- Ansichten ----------
+
     private fun showPlayer() {
         libraryPanel.visibility = View.GONE
         playerPanel.visibility = View.VISIBLE
@@ -296,19 +354,6 @@ class MainActivity : ComponentActivity() {
             .show()
     }
 
-    private fun collect(dir: DocumentFile, out: MutableList<Pair<Uri, String>>, depth: Int) {
-        if (depth > 6) return
-        val files = dir.listFiles().sortedBy { it.name?.lowercase() ?: "" }
-        for (f in files) {
-            if (f.isDirectory) {
-                collect(f, out, depth + 1)
-            } else if (f.type?.startsWith("video/") == true) {
-                val name = f.name ?: "Video"
-                out.add(f.uri to if (name.contains('.')) name.substringBeforeLast('.') else name)
-            }
-        }
-    }
-
     private fun displayName(uri: Uri): String {
         val name = try {
             contentResolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)
@@ -325,6 +370,7 @@ class MainActivity : ComponentActivity() {
             Manifest.permission.ACCESS_COARSE_LOCATION
         )
         if (Build.VERSION.SDK_INT >= 33) wanted.add(Manifest.permission.POST_NOTIFICATIONS)
+        if (Build.VERSION.SDK_INT < 30) wanted.add(Manifest.permission.READ_EXTERNAL_STORAGE)
         val missing = wanted.filter {
             ContextCompat.checkSelfPermission(this, it) != PackageManager.PERMISSION_GRANTED
         }

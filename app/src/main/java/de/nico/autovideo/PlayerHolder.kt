@@ -3,16 +3,22 @@ package de.nico.autovideo
 import android.content.Context
 import android.os.Handler
 import android.os.Looper
+import android.widget.Toast
+import androidx.annotation.OptIn
 import androidx.media3.common.AudioAttributes
 import androidx.media3.common.C
 import androidx.media3.common.MediaItem
+import androidx.media3.common.PlaybackException
 import androidx.media3.common.Player
+import androidx.media3.common.util.UnstableApi
+import androidx.media3.exoplayer.DefaultRenderersFactory
 import androidx.media3.exoplayer.ExoPlayer
 
 /**
- * Ein einziger Player für Handy, Android-Auto-Medien-App und Auto-Bildschirm.
+ * Ein einziger Player für Handy und Auto-Display.
  * Dadurch läuft der Ton nahtlos weiter, egal ob gerade ein Bild angezeigt wird.
  */
+@OptIn(UnstableApi::class)
 object PlayerHolder {
     private var player: ExoPlayer? = null
     private var appContext: Context? = null
@@ -34,7 +40,9 @@ object PlayerHolder {
             .setUsage(C.USAGE_MEDIA)
             .setContentType(C.AUDIO_CONTENT_TYPE_MOVIE)
             .build()
-        val p = ExoPlayer.Builder(app)
+        // Decoder-Fallback: Klappt der erste Decoder nicht, wird ein anderer probiert
+        val renderers = DefaultRenderersFactory(app).setEnableDecoderFallback(true)
+        val p = ExoPlayer.Builder(app, renderers)
             .setAudioAttributes(attrs, true)
             .setHandleAudioBecomingNoisy(true)
             .setWakeMode(C.WAKE_MODE_LOCAL)
@@ -60,6 +68,22 @@ object PlayerHolder {
             override fun onPlaybackStateChanged(playbackState: Int) {
                 if (playbackState == Player.STATE_ENDED) {
                     currentId?.let { Library.savePosition(app, it, 0L) }
+                }
+            }
+
+            override fun onPlayerError(error: PlaybackException) {
+                val title = p.currentMediaItem?.mediaMetadata?.title ?: "Video"
+                val hasNext = p.hasNextMediaItem()
+                Toast.makeText(
+                    app,
+                    "„$title“ kann nicht abgespielt werden (${error.errorCodeName})." +
+                        if (hasNext) " Weiter mit dem nächsten Video." else "",
+                    Toast.LENGTH_LONG
+                ).show()
+                if (hasNext) {
+                    p.seekToNextMediaItem()
+                    p.prepare()
+                    p.play()
                 }
             }
         })

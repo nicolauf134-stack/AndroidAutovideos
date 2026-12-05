@@ -40,8 +40,15 @@
                 android:id="@+id/addFolderButton"
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
-                android:layout_marginStart="8dp"
+                android:layout_marginStart="6dp"
                 android:text="+ Ordner" />
+
+            <Button
+                android:id="@+id/scanButton"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:layout_marginStart="6dp"
+                android:text="Suchen" />
         </LinearLayout>
 
         <TextView
@@ -50,7 +57,7 @@
             android:layout_height="wrap_content"
             android:gravity="center"
             android:padding="32dp"
-            android:text="Noch keine Videos.\nTippe am Handy auf „+ Videos“ oder „+ Ordner“."
+            android:text="Noch keine Videos.\n„+ Ordner“ wählt einen Ordner (auch versteckte), „Suchen“ findet alle Videos auf dem Handy."
             android:textColor="#BBBBBB"
             android:textSize="18sp"
             android:visibility="gone" />
