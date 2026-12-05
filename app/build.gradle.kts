@@ -3,6 +3,15 @@ plugins {
     id("org.jetbrains.kotlin.android")
 }
 
+// Fester Signaturschlüssel (als Text im Projekt gespeichert), damit sich jede neue
+// Version über die alte installieren lässt.
+val fixedKeystore: File = layout.buildDirectory.file("signing/autovideo.jks").get().asFile
+run {
+    val b64 = rootProject.file("signing/autovideo.jks.b64")
+    fixedKeystore.parentFile.mkdirs()
+    fixedKeystore.writeBytes(java.util.Base64.getMimeDecoder().decode(b64.readText()))
+}
+
 android {
     namespace = "de.nico.autovideo"
     compileSdk = 35
@@ -11,13 +20,26 @@ android {
         applicationId = "de.nico.autovideo"
         minSdk = 26
         targetSdk = 35
-        versionCode = 4
-        versionName = "2.0"
+        versionCode = 6
+        versionName = "2.1"
+    }
+
+    signingConfigs {
+        create("fixed") {
+            storeFile = fixedKeystore
+            storePassword = "autovideo"
+            keyAlias = "autovideo"
+            keyPassword = "autovideo"
+        }
     }
 
     buildTypes {
+        debug {
+            signingConfig = signingConfigs.getByName("fixed")
+        }
         release {
             isMinifyEnabled = false
+            signingConfig = signingConfigs.getByName("fixed")
         }
     }
     compileOptions {
