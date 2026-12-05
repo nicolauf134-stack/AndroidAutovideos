@@ -302,8 +302,8 @@ class WebScreen(
             var c = document.createElement('canvas');
             c.style.cssText = 'position:fixed;left:0;top:0;width:100vw;height:100vh;' +
               'z-index:2147483647;pointer-events:none;background:#000;display:none';
-            var ctx = c.getContext('2d');
-            var st = { mode: 'normal' };
+            var ctx = c.getContext('2d', { alpha: false });
+            var st = { mode: 'normal', running: false, v: null, picked: 0, token: 0 };
             window.__av = st;
             var pick = function() {
               var vs = document.querySelectorAll('video');
@@ -319,17 +319,9 @@ class WebScreen(
               }
               return best;
             };
-            var frame = function() {
-              requestAnimationFrame(frame);
-              if (st.mode === 'normal') {
-                if (c.style.display !== 'none') c.style.display = 'none';
-                return;
-              }
-              if (!c.isConnected && document.documentElement) document.documentElement.appendChild(c);
-              var v = pick();
-              if (!v) { c.style.display = 'none'; return; }
-              c.style.display = 'block';
-              var dpr = window.devicePixelRatio || 1;
+            var draw = function(v) {
+              // Höchstens 1,5-fache Pixeldichte: spart viel Rechenzeit, sieht kaum anders aus
+              var dpr = Math.min(window.devicePixelRatio || 1, 1.5);
               var W = Math.round(innerWidth * dpr), H = Math.round(innerHeight * dpr);
               if (c.width !== W || c.height !== H) { c.width = W; c.height = H; }
               var vw = v.videoWidth, vh = v.videoHeight, dw, dh;
@@ -342,9 +334,42 @@ class WebScreen(
               ctx.fillRect(0, 0, W, H);
               try { ctx.drawImage(v, (W - dw) / 2, (H - dh) / 2, dw, dh); } catch (e) {}
             };
-            requestAnimationFrame(frame);
+            // Nur zeichnen, wenn das Video wirklich ein neues Bild hat (statt 60x pro Sekunde)
+            var schedule = function(v) {
+              var t = ++st.token;
+              var go = function() { if (t === st.token) loop(); };
+              var playing = v && !v.paused;
+              if (playing && v.requestVideoFrameCallback) v.requestVideoFrameCallback(go);
+              setTimeout(go, playing ? (v.requestVideoFrameCallback ? 300 : 40) : 250);
+            };
+            var loop = function() {
+              if (st.mode === 'normal') {
+                st.running = false;
+                c.style.display = 'none';
+                return;
+              }
+              var now = Date.now();
+              if (!st.v || !st.v.isConnected || st.v.paused || now - st.picked > 700) {
+                st.v = pick();
+                st.picked = now;
+              }
+              var v = st.v;
+              if (!v) {
+                c.style.display = 'none';
+                schedule(null);
+                return;
+              }
+              if (!c.isConnected && document.documentElement) document.documentElement.appendChild(c);
+              if (c.style.display !== 'block') c.style.display = 'block';
+              draw(v);
+              schedule(v);
+            };
+            st.start = function() {
+              if (!st.running) { st.running = true; loop(); }
+            };
           }
           window.__av.mode = MODE;
+          if (window.__av.mode !== 'normal') window.__av.start();
         })();
     """.trimIndent()
 

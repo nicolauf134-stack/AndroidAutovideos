@@ -13,53 +13,66 @@
         android:background="@color/bg"
         android:orientation="vertical">
 
-        <HorizontalScrollView
+        <LinearLayout
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
-            android:scrollbars="none">
+            android:gravity="center_vertical"
+            android:orientation="horizontal"
+            android:paddingStart="14dp"
+            android:paddingTop="10dp"
+            android:paddingEnd="14dp">
 
-            <LinearLayout
+            <TextView
+                android:id="@+id/appTitle"
+                android:layout_width="0dp"
+                android:layout_height="wrap_content"
+                android:layout_weight="1"
+                android:text="AutoVideo"
+                android:textColor="@color/text"
+                android:textSize="22sp"
+                android:textStyle="bold" />
+
+            <TextView
+                android:id="@+id/countText"
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
-                android:gravity="center_vertical"
-                android:orientation="horizontal"
-                android:paddingStart="12dp"
-                android:paddingTop="10dp"
-                android:paddingEnd="12dp"
-                android:paddingBottom="6dp">
+                android:textColor="@color/textDim"
+                android:textSize="13sp" />
+        </LinearLayout>
 
-                <TextView
-                    android:id="@+id/appTitle"
-                    android:layout_width="wrap_content"
-                    android:layout_height="wrap_content"
-                    android:layout_marginEnd="16dp"
-                    android:text="AutoVideo"
-                    android:textColor="@color/text"
-                    android:textSize="22sp"
-                    android:textStyle="bold" />
+        <LinearLayout
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:orientation="horizontal"
+            android:paddingStart="12dp"
+            android:paddingTop="8dp"
+            android:paddingEnd="12dp"
+            android:paddingBottom="4dp">
 
-                <Button
-                    android:id="@+id/tiktokButton"
-                    android:layout_width="wrap_content"
-                    android:layout_height="wrap_content"
-                    android:layout_marginEnd="8dp"
-                    android:text="♪ TikTok" />
+            <Button
+                android:id="@+id/tiktokButton"
+                android:layout_width="0dp"
+                android:layout_height="wrap_content"
+                android:layout_marginEnd="8dp"
+                android:layout_weight="1"
+                android:text="♪ TikTok" />
 
-                <Button
-                    android:id="@+id/browserButton"
-                    android:layout_width="wrap_content"
-                    android:layout_height="wrap_content"
-                    android:layout_marginEnd="8dp"
-                    android:text="🌐 Browser" />
+            <Button
+                android:id="@+id/browserButton"
+                android:layout_width="0dp"
+                android:layout_height="wrap_content"
+                android:layout_marginEnd="8dp"
+                android:layout_weight="1"
+                android:text="🌐 Browser" />
 
-                <Button
-                    android:id="@+id/addButton"
-                    style="@style/AppButton.Accent"
-                    android:layout_width="wrap_content"
-                    android:layout_height="wrap_content"
-                    android:text="+ Hinzufügen" />
-            </LinearLayout>
-        </HorizontalScrollView>
+            <Button
+                android:id="@+id/addButton"
+                style="@style/AppButton.Accent"
+                android:layout_width="0dp"
+                android:layout_height="wrap_content"
+                android:layout_weight="1"
+                android:text="+ Videos" />
+        </LinearLayout>
 
         <LinearLayout
             android:layout_width="match_parent"
@@ -92,17 +105,6 @@
                 android:layout_height="wrap_content"
                 android:text="Zuletzt" />
 
-            <View
-                android:layout_width="0dp"
-                android:layout_height="1dp"
-                android:layout_weight="1" />
-
-            <TextView
-                android:id="@+id/countText"
-                android:layout_width="wrap_content"
-                android:layout_height="wrap_content"
-                android:textColor="@color/textDim"
-                android:textSize="13sp" />
         </LinearLayout>
 
         <TextView
@@ -208,16 +210,11 @@
         android:orientation="vertical"
         android:visibility="gone">
 
-        <HorizontalScrollView
-            android:id="@+id/webBar"
-            android:layout_width="match_parent"
-            android:layout_height="wrap_content"
-            android:background="@color/bg"
-            android:scrollbars="none">
-
             <LinearLayout
-                android:layout_width="wrap_content"
+                android:id="@+id/webBar"
+                android:layout_width="match_parent"
                 android:layout_height="wrap_content"
+                android:background="@color/bg"
                 android:gravity="center_vertical"
                 android:orientation="horizontal"
                 android:padding="6dp">
@@ -238,18 +235,19 @@
 
                 <Button
                     android:id="@+id/webDesktop"
-                    android:layout_width="wrap_content"
+                    android:layout_width="0dp"
+                    android:layout_weight="1"
                     android:layout_height="wrap_content"
                     android:layout_marginEnd="6dp"
                     android:text="Ansicht: Handy" />
 
                 <Button
                     android:id="@+id/webFill"
-                    android:layout_width="wrap_content"
+                    android:layout_width="0dp"
+                    android:layout_weight="1"
                     android:layout_height="wrap_content"
                     android:text="Bild: Normal" />
             </LinearLayout>
-        </HorizontalScrollView>
 
         <FrameLayout
             android:id="@+id/webContainer"
@@ -342,6 +340,61 @@
                 android:layout_height="match_parent" />
         </FrameLayout>
     </LinearLayout>
+
+    <!-- ===== Eingebautes Auswahlmenü (statt Dialogfenster, die im Auto oft nicht reagieren) ===== -->
+    <FrameLayout
+        android:id="@+id/menuOverlay"
+        android:layout_width="match_parent"
+        android:layout_height="match_parent"
+        android:background="#B3000000"
+        android:clickable="true"
+        android:focusable="true"
+        android:visibility="gone">
+
+        <LinearLayout
+            android:id="@+id/menuCard"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_gravity="center"
+            android:layout_margin="20dp"
+            android:background="@drawable/bg_card"
+            android:clickable="true"
+            android:focusable="true"
+            android:orientation="vertical"
+            android:padding="16dp">
+
+            <TextView
+                android:id="@+id/menuTitle"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:paddingBottom="6dp"
+                android:textColor="@color/text"
+                android:textSize="19sp"
+                android:textStyle="bold" />
+
+            <TextView
+                android:id="@+id/menuMessage"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:lineSpacingExtra="3dp"
+                android:paddingBottom="8dp"
+                android:textColor="@color/textDim"
+                android:textSize="15sp"
+                android:visibility="gone" />
+
+            <ScrollView
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:fadeScrollbars="false">
+
+                <LinearLayout
+                    android:id="@+id/menuItems"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:orientation="vertical" />
+            </ScrollView>
+        </LinearLayout>
+    </FrameLayout>
 
     <!-- ===== Fahrmodus: deckt das Bild im Auto ab, Ton läuft weiter ===== -->
     <LinearLayout
