@@ -3,13 +3,15 @@ plugins {
     id("org.jetbrains.kotlin.android")
 }
 
-// Fester Signaturschlüssel (als Text im Projekt gespeichert), damit sich jede neue
-// Version über die alte installieren lässt.
-val fixedKeystore: File = layout.buildDirectory.file("signing/autovideo.jks").get().asFile
-run {
-    val b64 = rootProject.file("signing/autovideo.jks.b64")
-    fixedKeystore.parentFile.mkdirs()
-    fixedKeystore.writeBytes(java.util.Base64.getMimeDecoder().decode(b64.readText()))
+// Auf GitHub (CI) immer denselben Debug-Schlüssel verwenden, damit sich jede neue
+// Version über die alte installieren lässt (sonst erzeugt jeder Build einen neuen).
+if (System.getenv("CI") == "true") {
+    val debugKeystore = java.io.File(System.getProperty("user.home"), ".android/debug.keystore")
+    debugKeystore.parentFile.mkdirs()
+    debugKeystore.writeBytes(
+        java.util.Base64.getMimeDecoder()
+            .decode(rootProject.file("signing/debug.keystore.b64").readText())
+    )
 }
 
 android {
@@ -24,23 +26,9 @@ android {
         versionName = "2.1"
     }
 
-    signingConfigs {
-        create("fixed") {
-            storeFile = fixedKeystore
-            storeType = "jks"
-            storePassword = "autovideo"
-            keyAlias = "autovideo"
-            keyPassword = "autovideo"
-        }
-    }
-
     buildTypes {
-        debug {
-            signingConfig = signingConfigs.getByName("fixed")
-        }
         release {
             isMinifyEnabled = false
-            signingConfig = signingConfigs.getByName("fixed")
         }
     }
     compileOptions {
