@@ -3,17 +3,6 @@ plugins {
     id("org.jetbrains.kotlin.android")
 }
 
-// Auf GitHub (CI) immer denselben Debug-Schlüssel verwenden, damit sich jede neue
-// Version über die alte installieren lässt (sonst erzeugt jeder Build einen neuen).
-if (System.getenv("CI") == "true") {
-    val debugKeystore = java.io.File(System.getProperty("user.home"), ".android/debug.keystore")
-    debugKeystore.parentFile.mkdirs()
-    debugKeystore.writeBytes(
-        java.util.Base64.getMimeDecoder()
-            .decode(rootProject.file("signing/debug.keystore.b64").readText())
-    )
-}
-
 android {
     namespace = "de.nico.autovideo"
     compileSdk = 35
