@@ -1,3 +1,5 @@
+import java.util.Base64
+
 plugins {
     id("com.android.application")
     id("org.jetbrains.kotlin.android")
@@ -10,7 +12,7 @@ val fixedDebugKeystoreB64: File = rootProject.file("signing/debug.keystore.b64")
 if (fixedDebugKeystoreB64.exists()) {
     fixedDebugKeystore.parentFile.mkdirs()
     fixedDebugKeystore.writeBytes(
-        java.util.Base64.getMimeDecoder().decode(fixedDebugKeystoreB64.readText().trim())
+        Base64.getMimeDecoder().decode(fixedDebugKeystoreB64.readText().trim())
     )
 }
 
