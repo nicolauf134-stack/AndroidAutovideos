@@ -146,7 +146,7 @@ class MainActivity : ComponentActivity() {
             if (ensureStorageAccess()) {
                 AlertDialog.Builder(this)
                     .setTitle("Ganzes Handy durchsuchen?")
-                    .setMessage("Findet alle Videos, auch versteckte und solche in .nomedia-Ordnern, und fügt sie der Liste hinzu.")
+                    .setMessage("Findet alle Videos, auch versteckte, solche in .nomedia-Ordnern und Dateien ohne Endung, und fügt sie der Liste hinzu.")
                     .setPositiveButton("Suchen") { _, _ -> importFolder(Storage.root()) }
                     .setNegativeButton("Abbrechen", null)
                     .show()
@@ -281,18 +281,33 @@ class MainActivity : ComponentActivity() {
         Toast.makeText(this, "Suche Videos …", Toast.LENGTH_SHORT).show()
         val app = applicationContext
         Thread {
-            val found = ArrayList<File>()
-            Storage.scan(dir, found)
+            val result = Storage.ScanResult()
+            Storage.scan(dir, result)
+            val found = result.videos
             val items = found.map { Uri.fromFile(it) to Storage.title(it) }
             runOnUiThread {
                 val added = Library.addAll(app, items)
                 refreshList()
-                Toast.makeText(
-                    this,
-                    if (found.isEmpty()) "Keine Videos gefunden"
-                    else "${found.size} Videos gefunden, $added neu hinzugefügt",
-                    Toast.LENGTH_LONG
-                ).show()
+                val msg = StringBuilder(
+                    if (found.isEmpty()) "Keine abspielbaren Videos gefunden."
+                    else "${found.size} Videos gefunden, $added neu hinzugefügt."
+                )
+                if (result.unreadable > 0) {
+                    msg.append(
+                        "\n\n${result.unreadable} Dateien ohne Endung lassen sich nicht als Video lesen. " +
+                            "Sie sind wahrscheinlich verschlüsselt, z. B. vom Privat-Safe des Handys. " +
+                            "Solche Dateien kann keine fremde App abspielen. " +
+                            "Verschiebe sie zuerst im Privat-Safe nach draußen („Herausverschieben“), " +
+                            "am besten in einen versteckten Ordner – den findet AutoVideo."
+                    )
+                }
+                if (!isFinishing) {
+                    AlertDialog.Builder(this)
+                        .setTitle("Suche fertig")
+                        .setMessage(msg)
+                        .setPositiveButton("OK", null)
+                        .show()
+                }
             }
         }.start()
     }
