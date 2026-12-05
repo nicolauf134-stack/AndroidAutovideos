@@ -34,6 +34,7 @@ import androidx.media3.common.Player
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.session.MediaController
 import androidx.media3.session.SessionToken
+import androidx.media3.ui.AspectRatioFrameLayout
 import androidx.media3.ui.PlayerView
 import com.google.common.util.concurrent.ListenableFuture
 import java.io.File
@@ -51,6 +52,7 @@ class MainActivity : ComponentActivity() {
     private lateinit var webBar: View
     private lateinit var playerView: PlayerView
     private lateinit var backButton: Button
+    private lateinit var playerFill: Button
     private lateinit var driveOverlay: View
     private lateinit var driveText: TextView
     private lateinit var drivePlayPause: Button
@@ -119,6 +121,7 @@ class MainActivity : ComponentActivity() {
         webBar = findViewById(R.id.webBar)
         playerView = findViewById(R.id.playerView)
         backButton = findViewById(R.id.backButton)
+        playerFill = findViewById(R.id.playerFill)
         driveOverlay = findViewById(R.id.driveOverlay)
         driveText = findViewById(R.id.driveText)
         drivePlayPause = findViewById(R.id.drivePlayPause)
@@ -142,8 +145,15 @@ class MainActivity : ComponentActivity() {
         playerView.setControllerVisibilityListener(
             PlayerView.ControllerVisibilityListener { visibility ->
                 backButton.visibility = visibility
+                playerFill.visibility = visibility
             }
         )
+        applyPlayerFill()
+        playerFill.setOnClickListener {
+            val prefs = getSharedPreferences("settings", MODE_PRIVATE)
+            prefs.edit().putBoolean("player_fill", !prefs.getBoolean("player_fill", false)).apply()
+            applyPlayerFill()
+        }
 
         grid.adapter = adapter
         grid.setOnItemClickListener { _, _, position, _ ->
@@ -376,6 +386,14 @@ class MainActivity : ComponentActivity() {
         window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
         refreshList()
         updateDriveState()
+    }
+
+    /** Bildgröße im Player: Normal (ganzes Bild) oder Füllen (bis zum Rand, Ränder abgeschnitten). */
+    private fun applyPlayerFill() {
+        val fill = getSharedPreferences("settings", MODE_PRIVATE).getBoolean("player_fill", false)
+        playerView.resizeMode =
+            if (fill) AspectRatioFrameLayout.RESIZE_MODE_ZOOM else AspectRatioFrameLayout.RESIZE_MODE_FIT
+        playerFill.text = if (fill) "Bild: Füllen" else "Bild: Normal"
     }
 
     private fun updateDesktopLabel() {
