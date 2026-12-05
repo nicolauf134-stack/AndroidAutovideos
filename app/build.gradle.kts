@@ -3,6 +3,17 @@ plugins {
     id("org.jetbrains.kotlin.android")
 }
 
+// Fester Signierschlüssel aus dem Repo: dadurch hat jede neue APK dieselbe
+// Signatur und lässt sich einfach über die alte installieren ("Aktualisieren").
+val fixedDebugKeystore: File = layout.buildDirectory.file("signing/debug.keystore").get().asFile
+val fixedDebugKeystoreB64: File = rootProject.file("signing/debug.keystore.b64")
+if (fixedDebugKeystoreB64.exists()) {
+    fixedDebugKeystore.parentFile.mkdirs()
+    fixedDebugKeystore.writeBytes(
+        java.util.Base64.getMimeDecoder().decode(fixedDebugKeystoreB64.readText().trim())
+    )
+}
+
 android {
     namespace = "de.nico.autovideo"
     compileSdk = 35
@@ -13,6 +24,17 @@ android {
         targetSdk = 35
         versionCode = 10
         versionName = "3.0"
+    }
+
+    signingConfigs {
+        getByName("debug") {
+            if (fixedDebugKeystore.exists()) {
+                storeFile = fixedDebugKeystore
+                storePassword = "android"
+                keyAlias = "androiddebugkey"
+                keyPassword = "android"
+            }
+        }
     }
 
     buildTypes {
