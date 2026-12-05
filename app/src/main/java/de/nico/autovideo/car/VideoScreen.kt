@@ -12,6 +12,7 @@ import android.view.View
 import android.view.ViewGroup
 import android.widget.FrameLayout
 import android.widget.TextView
+import androidx.annotation.DrawableRes
 import androidx.annotation.OptIn
 import androidx.car.app.AppManager
 import androidx.car.app.CarContext
@@ -24,9 +25,11 @@ import androidx.car.app.hardware.common.OnCarDataAvailableListener
 import androidx.car.app.hardware.info.Speed
 import androidx.car.app.model.Action
 import androidx.car.app.model.ActionStrip
+import androidx.car.app.model.CarIcon
 import androidx.car.app.model.Template
 import androidx.car.app.navigation.model.NavigationTemplate
 import androidx.core.content.ContextCompat
+import androidx.core.graphics.drawable.IconCompat
 import androidx.lifecycle.DefaultLifecycleObserver
 import androidx.lifecycle.LifecycleOwner
 import androidx.media3.common.MediaItem
@@ -41,6 +44,7 @@ import de.nico.autovideo.MainActivity
 import de.nico.autovideo.MotionState
 import de.nico.autovideo.PlaybackService
 import de.nico.autovideo.PlayerHolder
+import de.nico.autovideo.R
 
 /**
  * Video-Bildschirm im Auto.
@@ -78,6 +82,7 @@ class VideoScreen(carContext: CarContext) : Screen(carContext), DefaultLifecycle
         }
 
         override fun onMediaItemTransition(mediaItem: MediaItem?, reason: Int) {
+            applyState()
             invalidate()
         }
     }
@@ -231,12 +236,18 @@ class VideoScreen(carContext: CarContext) : Screen(carContext), DefaultLifecycle
     private fun applyState() {
         val pv = playerView ?: return
         val tv = overlay ?: return
-        if (MotionState.parked) {
+        val title = player.currentMediaItem?.mediaMetadata?.title?.toString()
+        if (player.mediaItemCount == 0) {
+            pv.player = null
+            tv.text = "Noch kein Video ausgewählt.\n\nTippe oben auf „Videos“."
+            tv.visibility = View.VISIBLE
+        } else if (MotionState.parked) {
             pv.player = player
             tv.visibility = View.GONE
         } else {
             pv.player = null
-            tv.text = if (MotionState.hasSignal) {
+            val head = if (title != null) "$title\n\n" else ""
+            tv.text = head + if (MotionState.hasSignal) {
                 "Fahrmodus\n\nDas Bild ist aus, der Ton läuft weiter.\nSobald du stehst, kommt das Bild zurück."
             } else {
                 "Warte auf Tacho- oder GPS-Signal …\n\nDas Bild erscheint erst, wenn sicher ist, dass das Auto steht.\nDer Ton läuft weiter."
@@ -245,24 +256,28 @@ class VideoScreen(carContext: CarContext) : Screen(carContext), DefaultLifecycle
         }
     }
 
+    private fun icon(@DrawableRes res: Int): CarIcon =
+        CarIcon.Builder(IconCompat.createWithResource(carContext, res)).build()
+
     override fun onGetTemplate(): Template {
         val playing = player.isPlaying
+        // Android Auto erlaubt hier nur EINEN Button mit Text, die anderen brauchen Symbole.
         val strip = ActionStrip.Builder()
             .addAction(
                 Action.Builder()
-                    .setTitle(if (playing) "Pause" else "Play")
+                    .setIcon(icon(if (playing) R.drawable.ic_pause else R.drawable.ic_play))
                     .setOnClickListener { PlayerHolder.togglePlay(carContext) }
                     .build()
             )
             .addAction(
                 Action.Builder()
-                    .setTitle("-30s")
+                    .setIcon(icon(R.drawable.ic_rewind))
                     .setOnClickListener { player.seekBack() }
                     .build()
             )
             .addAction(
                 Action.Builder()
-                    .setTitle("+30s")
+                    .setIcon(icon(R.drawable.ic_forward))
                     .setOnClickListener { player.seekForward() }
                     .build()
             )

@@ -35,10 +35,22 @@ object Library {
     }
 
     fun add(c: Context, uri: Uri, title: String) {
+        addAll(c, listOf(uri to title))
+    }
+
+    /** Fügt mehrere Videos hinzu und gibt zurück, wie viele neu waren. */
+    fun addAll(c: Context, items: List<Pair<Uri, String>>): Int {
         val list = videos(c).toMutableList()
-        if (list.any { it.uri == uri.toString() }) return
-        list.add(Video(uri.toString(), title))
-        store(c, list)
+        val known = list.map { it.uri }.toHashSet()
+        var added = 0
+        for ((uri, title) in items) {
+            val key = uri.toString()
+            if (!known.add(key)) continue
+            list.add(Video(key, title))
+            added++
+        }
+        if (added > 0) store(c, list)
+        return added
     }
 
     fun remove(c: Context, uri: String) {

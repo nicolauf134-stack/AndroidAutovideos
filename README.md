@@ -3,10 +3,10 @@
 Videos vom Handy in Android Auto: Das Bild läuft nur im Stand, der Ton auch während der Fahrt.
 
 ## So funktioniert es
-- **Am Handy:** Mit „Videos hinzufügen“ Videos auswählen. Tippen spielt ab der letzten Stelle ab, lange drücken entfernt das Video aus der Liste.
+- **Am Handy:** Mit „Videos hinzufügen“ einzelne Videos auswählen oder mit „Ordner hinzufügen“ einen ganzen Ordner samt Unterordnern übernehmen. Tippen spielt ab der letzten Stelle ab, lange drücken entfernt das Video aus der Liste.
 - **Im Auto gibt es zwei Einträge:**
   - **AutoVideo** (Medien-App): Liste und Ton, auch während der Fahrt, mit Lenkradtasten.
-  - **AutoVideo Bild**: Das Video mit Bild. Wenn das Auto etwa 10 Sekunden steht, kommt das Bild. Fährt das Auto los, wird das Bild sofort schwarz und der Ton läuft weiter.
+  - **AutoVideo Bild**: Das Video mit Bild. Oben gibt es Play/Pause, 30 Sekunden zurück/vor und „Videos“ (Liste mit Vorschaubildern und „Weiter bei …“). Wenn das Auto etwa 10 Sekunden steht, kommt das Bild. Fährt das Auto los, wird das Bild sofort schwarz und der Ton läuft weiter.
 - Ob das Auto steht, erkennt die App am Tacho (über Android Auto) und am GPS des Handys. Gibt es kein Signal, bleibt das Bild aus.
 - Die App merkt sich, wo du in jedem Video warst.
 

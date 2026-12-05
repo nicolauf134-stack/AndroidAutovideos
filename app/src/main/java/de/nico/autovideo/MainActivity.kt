@@ -14,11 +14,13 @@ import android.widget.ArrayAdapter
 import android.widget.Button
 import android.widget.ListView
 import android.widget.TextView
+import android.widget.Toast
 import androidx.activity.ComponentActivity
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.annotation.OptIn
 import androidx.car.app.connection.CarConnection
 import androidx.core.content.ContextCompat
+import androidx.documentfile.provider.DocumentFile
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.session.MediaController
 import androidx.media3.session.SessionToken
@@ -37,6 +39,7 @@ class MainActivity : ComponentActivity() {
 
     private val pickVideos =
         registerForActivityResult(ActivityResultContracts.OpenMultipleDocuments()) { uris ->
+            val items = ArrayList<Pair<Uri, String>>()
             for (uri in uris) {
                 try {
                     contentResolver.takePersistableUriPermission(
@@ -44,9 +47,41 @@ class MainActivity : ComponentActivity() {
                     )
                 } catch (e: SecurityException) {
                 }
-                Library.add(this, uri, displayName(uri))
+                items.add(uri to displayName(uri))
             }
+            Library.addAll(this, items)
             refreshList()
+        }
+
+    // Ganzen Ordner (mit Unterordnern) nach Videos durchsuchen
+    private val pickFolder =
+        registerForActivityResult(ActivityResultContracts.OpenDocumentTree()) { tree ->
+            if (tree == null) return@registerForActivityResult
+            try {
+                contentResolver.takePersistableUriPermission(
+                    tree, Intent.FLAG_GRANT_READ_URI_PERMISSION
+                )
+            } catch (e: SecurityException) {
+            }
+            Toast.makeText(this, "Suche Videos …", Toast.LENGTH_SHORT).show()
+            val app = applicationContext
+            Thread {
+                val found = ArrayList<Pair<Uri, String>>()
+                try {
+                    DocumentFile.fromTreeUri(app, tree)?.let { collect(it, found, 0) }
+                } catch (e: Exception) {
+                }
+                runOnUiThread {
+                    val added = Library.addAll(app, found)
+                    refreshList()
+                    Toast.makeText(
+                        this,
+                        if (found.isEmpty()) "Keine Videos in diesem Ordner gefunden"
+                        else "$added neue Videos hinzugefügt",
+                        Toast.LENGTH_LONG
+                    ).show()
+                }
+            }.start()
         }
 
     private val askPermissions =
@@ -63,6 +98,9 @@ class MainActivity : ComponentActivity() {
 
         findViewById<Button>(R.id.addButton).setOnClickListener {
             pickVideos.launch(arrayOf("video/*"))
+        }
+        findViewById<Button>(R.id.addFolderButton).setOnClickListener {
+            pickFolder.launch(null)
         }
         listView.setOnItemClickListener { _, _, position, _ ->
             PlayerHolder.playIndex(this, position)
@@ -124,6 +162,19 @@ class MainActivity : ComponentActivity() {
     private fun refreshList() {
         val titles = Library.videos(this).map { it.title }
         listView.adapter = ArrayAdapter(this, android.R.layout.simple_list_item_1, titles)
+    }
+
+    private fun collect(dir: DocumentFile, out: MutableList<Pair<Uri, String>>, depth: Int) {
+        if (depth > 6) return
+        val files = dir.listFiles().sortedBy { it.name?.lowercase() ?: "" }
+        for (f in files) {
+            if (f.isDirectory) {
+                collect(f, out, depth + 1)
+            } else if (f.type?.startsWith("video/") == true) {
+                val name = f.name ?: "Video"
+                out.add(f.uri to if (name.contains('.')) name.substringBeforeLast('.') else name)
+            }
+        }
     }
 
     private fun displayName(uri: Uri): String {

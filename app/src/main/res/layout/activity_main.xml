@@ -28,14 +28,29 @@
             android:visibility="gone" />
     </FrameLayout>
 
-    <Button
-        android:id="@+id/addButton"
+    <LinearLayout
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
         android:layout_marginStart="12dp"
         android:layout_marginTop="12dp"
         android:layout_marginEnd="12dp"
-        android:text="Videos hinzufügen" />
+        android:orientation="horizontal">
+
+        <Button
+            android:id="@+id/addButton"
+            android:layout_width="0dp"
+            android:layout_height="wrap_content"
+            android:layout_weight="1"
+            android:text="Videos hinzufügen" />
+
+        <Button
+            android:id="@+id/addFolderButton"
+            android:layout_width="0dp"
+            android:layout_height="wrap_content"
+            android:layout_marginStart="8dp"
+            android:layout_weight="1"
+            android:text="Ordner hinzufügen" />
+    </LinearLayout>
 
     <TextView
         android:layout_width="match_parent"
