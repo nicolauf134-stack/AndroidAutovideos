@@ -11,8 +11,8 @@ android {
         applicationId = "de.nico.autovideo"
         minSdk = 26
         targetSdk = 35
-        versionCode = 2
-        versionName = "1.1"
+        versionCode = 3
+        versionName = "1.2"
     }
 
     buildTypes {
@@ -34,7 +34,7 @@ dependencies {
     implementation("androidx.activity:activity-ktx:1.9.3")
     // Ganze Ordner durchsuchen
     implementation("androidx.documentfile:documentfile:1.0.1")
-    // Video-Player + Mediensitzung (Android Auto Medien-App, Lenkradtasten)
+    // Video-Player + Mediensitzung
     implementation("androidx.media3:media3-exoplayer:1.5.1")
     implementation("androidx.media3:media3-session:1.5.1")
     implementation("androidx.media3:media3-ui:1.5.1")
