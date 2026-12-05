@@ -174,9 +174,7 @@ class MainActivity : ComponentActivity() {
         }
         backButton.setOnClickListener { showLibrary() }
         findViewById<Button>(R.id.webBack).setOnClickListener { showLibrary() }
-        findViewById<Button>(R.id.webReload).setOnClickListener {
-            findViewById<WebView>(R.id.webView).reload()
-        }
+        findViewById<Button>(R.id.webReload).setOnClickListener { tiktok.reload() }
         webDesktop.setOnClickListener {
             tiktok.desktop = !tiktok.desktop
             updateDesktopLabel()
