@@ -105,6 +105,14 @@
             android:layout_gravity="top|start"
             android:layout_margin="8dp"
             android:text="← Liste" />
+
+        <Button
+            android:id="@+id/playerFill"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:layout_gravity="top|end"
+            android:layout_margin="8dp"
+            android:text="Bild: Normal" />
     </FrameLayout>
 
     <!-- TikTok (Webansicht) -->

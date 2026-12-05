@@ -44,6 +44,18 @@ class TikTokWeb(
         const val HOME = "https://www.tiktok.com/foryou"
         private const val BLANK_CHECK_MS = 5_000L
         private const val CHROME_FALLBACK = "131.0.0.0"
+        private const val POPUP_SETTLE_MS = 4_000L
+
+        /** Seiten, auf denen gerade eine Anmeldung läuft: dort nie automatisch wegnavigieren. */
+        private val LOGIN_HINTS = listOf(
+            "login", "passport", "signup", "oauth", "auth", "redirect", "verify", "captcha", "sso"
+        )
+
+        fun isLoginUrl(url: String?): Boolean {
+            if (url == null) return false
+            val u = url.lowercase()
+            return LOGIN_HINTS.any { u.contains(it) }
+        }
     }
 
     var webView: WebView = initialWebView
@@ -227,8 +239,17 @@ class TikTokWeb(
 
         override fun onCloseWindow(window: WebView) {
             if (window === popup) {
-                // Anmelde-Fenster ist fertig: Hauptseite frisch laden, damit der Login greift
-                closePopup(reloadHome = true)
+                // Anmelde-Fenster ist fertig. Die Hauptseite schließt den Login jetzt selbst ab
+                // (sie bekommt die Daten vom Fenster) – NICHT sofort neu laden, sonst wird das
+                // abgebrochen und man ist wieder abgemeldet. Nur falls sie danach auf der
+                // Login-Seite hängen bleibt, zur Startseite wechseln.
+                closePopup(reloadHome = false)
+                handler.postDelayed({
+                    if (popup == null && isLoginUrl(webView.url)) {
+                        CookieManager.getInstance().flush()
+                        webView.loadUrl(HOME)
+                    }
+                }, POPUP_SETTLE_MS)
             }
         }
 
@@ -325,6 +346,11 @@ class TikTokWeb(
      */
     private val blankCheck = Runnable {
         if (popup != null || customView != null) return@Runnable
+        // Während einer Anmeldung nichts anfassen, sonst wird sie abgebrochen
+        val current = webView.url
+        if (isLoginUrl(current) || (current != null && !current.contains("tiktok.com"))) {
+            return@Runnable
+        }
         val js = """
             (function(){
               var b = document.body;
@@ -399,16 +425,14 @@ class TikTokWeb(
     }
 
     /**
-     * "Neu laden": Auf einer leeren Seite, Login- oder fremden Seite direkt
-     * zur Startseite, sonst die aktuelle Seite neu laden.
+     * "Neu laden": Auf einer leeren oder fremden Seite direkt zur Startseite,
+     * sonst die aktuelle Seite neu laden.
      */
     fun reload() {
         closePopup(reloadHome = false)
         blankRetries = 0
         val url = webView.url
-        if (url.isNullOrEmpty() || url.startsWith("about:") ||
-            !url.contains("tiktok.com") || url.contains("/login")
-        ) {
+        if (url.isNullOrEmpty() || url.startsWith("about:") || !url.contains("tiktok.com")) {
             webView.loadUrl(HOME)
         } else {
             webView.reload()
