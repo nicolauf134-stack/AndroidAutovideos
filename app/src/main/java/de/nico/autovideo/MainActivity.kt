@@ -1,7 +1,6 @@
 package de.nico.autovideo
 
 import android.Manifest
-import android.app.AlertDialog
 import android.content.ComponentName
 import android.content.Intent
 import android.content.pm.PackageManager
@@ -13,6 +12,7 @@ import android.provider.OpenableColumns
 import android.provider.Settings
 import android.util.TypedValue
 import android.view.Display
+import android.view.Gravity
 import android.view.KeyEvent
 import android.view.View
 import android.view.ViewGroup
@@ -112,6 +112,11 @@ class MainActivity : ComponentActivity() {
     private lateinit var tabAll: TextView
     private lateinit var tabFav: TextView
     private lateinit var tabRecent: TextView
+    private lateinit var menuOverlay: View
+    private lateinit var menuCard: View
+    private lateinit var menuTitle: TextView
+    private lateinit var menuMessage: TextView
+    private lateinit var menuItems: LinearLayout
     private lateinit var tiktok: WebScreen
     private lateinit var browser: WebScreen
 
@@ -121,6 +126,7 @@ class MainActivity : ComponentActivity() {
     private var onCarDisplay = false
     private var motionHeld = false
     private var shown: List<Library.Video> = emptyList()
+    private var favCache: Set<String> = emptySet()
     private val adapter = VideoAdapter()
 
     private val motionListener: () -> Unit = { updateDriveState() }
@@ -138,6 +144,10 @@ class MainActivity : ComponentActivity() {
 
     private val backCallback = object : OnBackPressedCallback(false) {
         override fun handleOnBackPressed() {
+            if (menuOverlay.visibility == View.VISIBLE) {
+                hideMenu()
+                return
+            }
             if (webPanel.visibility == View.VISIBLE && tiktok.goBack()) return
             if (browserPanel.visibility == View.VISIBLE && browser.goBack()) return
             showLibrary()
@@ -201,6 +211,12 @@ class MainActivity : ComponentActivity() {
         tabAll = findViewById(R.id.tabAll)
         tabFav = findViewById(R.id.tabFav)
         tabRecent = findViewById(R.id.tabRecent)
+        menuOverlay = findViewById(R.id.menuOverlay)
+        menuCard = findViewById(R.id.menuCard)
+        menuTitle = findViewById(R.id.menuTitle)
+        menuMessage = findViewById(R.id.menuMessage)
+        menuItems = findViewById(R.id.menuItems)
+        menuOverlay.setOnClickListener { hideMenu() }
 
         // ---- TikTok ----
         tiktok = WebScreen(
@@ -364,6 +380,10 @@ class MainActivity : ComponentActivity() {
     /** Im Auto größere Kacheln und Schrift, am Handy kompakter. */
     private fun applyDisplayLayout() {
         grid.columnWidth = dp(if (onCarDisplay) 230 else 165)
+        val h = dp(if (onCarDisplay) 56 else 44)
+        for (id in intArrayOf(R.id.tiktokButton, R.id.browserButton, R.id.addButton)) {
+            findViewById<Button>(id).minHeight = h
+        }
         adapter.notifyDataSetChanged()
     }
 
@@ -415,53 +435,49 @@ class MainActivity : ComponentActivity() {
     }
 
     private fun addMenu() {
-        AlertDialog.Builder(this)
-            .setTitle("Videos hinzufügen")
-            .setItems(
-                arrayOf(
-                    "🎞  Einzelne Videos auswählen",
-                    "📁  Ordner auswählen (auch versteckte)",
-                    "🔍  Ganzes Handy durchsuchen"
-                )
-            ) { _, which ->
-                when (which) {
-                    0 -> pickVideos.launch(arrayOf("video/*"))
-                    1 -> if (ensureStorageAccess()) browse(Storage.root())
-                    2 -> if (ensureStorageAccess()) {
-                        AlertDialog.Builder(this)
-                            .setTitle("Ganzes Handy durchsuchen?")
-                            .setMessage("Findet alle Videos, auch versteckte, solche in .nomedia-Ordnern und Dateien ohne Endung, und fügt sie der Liste hinzu.")
-                            .setPositiveButton("Suchen") { _, _ -> importFolder(Storage.root()) }
-                            .setNegativeButton("Abbrechen", null)
-                            .show()
-                    }
+        showMenu(
+            "Videos hinzufügen",
+            listOf(
+                "🎞  Einzelne Videos auswählen",
+                "📁  Ordner auswählen (auch versteckte)",
+                "🔍  Ganzes Handy durchsuchen",
+                "Abbrechen"
+            )
+        ) { which ->
+            when (which) {
+                0 -> pickVideos.launch(arrayOf("video/*"))
+                1 -> if (ensureStorageAccess()) browse(Storage.root())
+                2 -> if (ensureStorageAccess()) {
+                    showMenu(
+                        "Ganzes Handy durchsuchen?",
+                        listOf("🔍  Suchen", "Abbrechen"),
+                        message = "Findet alle Videos, auch versteckte, solche in .nomedia-Ordnern und Dateien ohne Endung, und fügt sie der Liste hinzu."
+                    ) { if (it == 0) importFolder(Storage.root()) }
                 }
             }
-            .show()
+        }
     }
 
     /** Eigene Ordnerauswahl, die auch versteckte Ordner zeigt. */
     private fun browse(dir: File) {
         val root = Storage.root()
         val subs = Storage.subfolders(dir)
-        val labels = ArrayList<String>()
         val atRoot = dir.absolutePath == root.absolutePath
-        if (!atRoot) labels.add("⬆  Eine Ebene höher")
-        for (s in subs) labels.add("📁  " + s.name)
-        val path = dir.absolutePath.removePrefix(root.absolutePath).ifEmpty { "/" }
         val count = Storage.videoCount(dir)
-        AlertDialog.Builder(this)
-            .setTitle("$path  ($count Videos direkt hier)")
-            .setItems(labels.toTypedArray()) { _, which ->
-                if (!atRoot && which == 0) {
-                    browse(dir.parentFile ?: root)
-                } else {
-                    browse(subs[if (atRoot) which else which - 1])
-                }
+        val labels = ArrayList<String>()
+        labels.add("✓  Diesen Ordner übernehmen ($count Videos direkt hier)")
+        if (!atRoot) labels.add("⬆  Eine Ebene höher")
+        for (sub in subs) labels.add("📁  " + sub.name)
+        labels.add("Abbrechen")
+        val path = dir.absolutePath.removePrefix(root.absolutePath).ifEmpty { "/" }
+        val offset = if (atRoot) 1 else 2
+        showMenu(path, labels) { which ->
+            when {
+                which == 0 -> importFolder(dir)
+                !atRoot && which == 1 -> browse(dir.parentFile ?: root)
+                which - offset in subs.indices -> browse(subs[which - offset])
             }
-            .setPositiveButton("Diesen Ordner übernehmen") { _, _ -> importFolder(dir) }
-            .setNegativeButton("Abbrechen", null)
-            .show()
+        }
     }
 
     /** Sucht alle Videos im Ordner samt Unterordnern (auch versteckte) und fügt sie hinzu. */
@@ -490,14 +506,63 @@ class MainActivity : ComponentActivity() {
                     )
                 }
                 if (!isFinishing) {
-                    AlertDialog.Builder(this)
-                        .setTitle("Suche fertig")
-                        .setMessage(msg)
-                        .setPositiveButton("OK", null)
-                        .show()
+                    showMenu("Suche fertig", listOf("OK"), message = msg) {}
                 }
             }
         }.start()
+    }
+
+    // ---------- Eingebautes Menü ----------
+
+    /**
+     * Auswahlmenü direkt in der App-Oberfläche. Ersetzt Dialogfenster: Die erscheinen
+     * auf dem Auto-Bildschirm als eigenes Fenster und reagieren dort oft nicht auf Berührungen.
+     */
+    private fun showMenu(
+        title: String,
+        items: List<String>,
+        checked: Int = -1,
+        message: CharSequence? = null,
+        onPick: (Int) -> Unit
+    ) {
+        menuTitle.text = title
+        menuTitle.visibility = if (title.isEmpty()) View.GONE else View.VISIBLE
+        menuMessage.text = message ?: ""
+        menuMessage.visibility = if (message.isNullOrEmpty()) View.GONE else View.VISIBLE
+        menuItems.removeAllViews()
+        val minH = dp(if (onCarDisplay) 56 else 48)
+        items.forEachIndexed { i, label ->
+            val b = Button(this)
+            b.text = if (i == checked) "✓  $label" else label
+            b.isAllCaps = false
+            b.gravity = Gravity.CENTER_VERTICAL or Gravity.START
+            b.minHeight = minH
+            b.setTextSize(TypedValue.COMPLEX_UNIT_SP, if (onCarDisplay) 18f else 16f)
+            if (i == checked) b.setBackgroundResource(R.drawable.bg_button_accent)
+            b.setOnClickListener {
+                hideMenu()
+                onPick(i)
+            }
+            val lp = LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT
+            )
+            if (i > 0) lp.topMargin = dp(6)
+            menuItems.addView(b, lp)
+        }
+        // Auf breiten Auto-Bildschirmen nicht über die ganze Breite
+        val maxW = dp(560)
+        val lp = menuCard.layoutParams
+        val avail = resources.displayMetrics.widthPixels - dp(40)
+        lp.width = if (avail > maxW) maxW else ViewGroup.LayoutParams.MATCH_PARENT
+        menuCard.layoutParams = lp
+        menuOverlay.visibility = View.VISIBLE
+        backCallback.isEnabled = true
+    }
+
+    private fun hideMenu() {
+        if (menuOverlay.visibility != View.VISIBLE) return
+        menuOverlay.visibility = View.GONE
+        backCallback.isEnabled = libraryPanel.visibility != View.VISIBLE
     }
 
     // ---------- Ansichten ----------
@@ -508,6 +573,7 @@ class MainActivity : ComponentActivity() {
     }
 
     private fun showOnly(panel: View) {
+        hideMenu()
         for (p in listOf<View>(libraryPanel, playerPanel, webPanel, browserPanel)) {
             p.visibility = if (p === panel) View.VISIBLE else View.GONE
         }
@@ -579,14 +645,10 @@ class MainActivity : ComponentActivity() {
     }
 
     private fun choosePlayerFill() {
-        AlertDialog.Builder(this)
-            .setTitle("Bildformat")
-            .setSingleChoiceItems(RESIZE_NAMES, playerResizeIndex()) { d, which ->
-                prefs().edit().putInt("player_resize", which).apply()
-                applyPlayerFill()
-                d.dismiss()
-            }
-            .show()
+        showMenu("Bildformat", RESIZE_NAMES.toList(), checked = playerResizeIndex()) { which ->
+            prefs().edit().putInt("player_resize", which).apply()
+            applyPlayerFill()
+        }
     }
 
     private fun speedIndex(): Int = prefs().getInt("player_speed", 1).coerceIn(0, SPEEDS.size - 1)
@@ -598,14 +660,10 @@ class MainActivity : ComponentActivity() {
     }
 
     private fun chooseSpeed() {
-        AlertDialog.Builder(this)
-            .setTitle("Tempo")
-            .setSingleChoiceItems(SPEED_NAMES, speedIndex()) { d, which ->
-                prefs().edit().putInt("player_speed", which).apply()
-                applySpeed()
-                d.dismiss()
-            }
-            .show()
+        showMenu("Tempo", SPEED_NAMES.toList(), checked = speedIndex()) { which ->
+            prefs().edit().putInt("player_speed", which).apply()
+            applySpeed()
+        }
     }
 
     // ---------- TikTok / Browser ----------
@@ -616,14 +674,10 @@ class MainActivity : ComponentActivity() {
     }
 
     private fun chooseWebFill(screen: WebScreen) {
-        AlertDialog.Builder(this)
-            .setTitle("Bildgröße der Videos")
-            .setSingleChoiceItems(WebScreen.FILL_NAMES, screen.fillMode) { d, which ->
-                screen.fillMode = which
-                updateWebLabels()
-                d.dismiss()
-            }
-            .show()
+        showMenu("Bildgröße der Videos", WebScreen.FILL_NAMES.toList(), checked = screen.fillMode) { which ->
+            screen.fillMode = which
+            updateWebLabels()
+        }
     }
 
     private fun hideKeyboard() {
@@ -676,13 +730,9 @@ class MainActivity : ComponentActivity() {
             toast("Noch keine Lesezeichen")
             return
         }
-        AlertDialog.Builder(this)
-            .setTitle("Lesezeichen")
-            .setItems(list.map { "★  " + it.first }.toTypedArray()) { _, which ->
-                browser.load(list[which].second)
-            }
-            .setNegativeButton("Schließen", null)
-            .show()
+        showMenu("Lesezeichen", list.map { "★  " + it.first } + "Schließen") { which ->
+            if (which in list.indices) browser.load(list[which].second)
+        }
     }
 
     private fun addBookmark() {
@@ -699,43 +749,45 @@ class MainActivity : ComponentActivity() {
 
     private fun deleteBookmarks() {
         val list = bookmarks()
-        if (list.isEmpty()) return
-        val checked = BooleanArray(list.size)
-        AlertDialog.Builder(this)
-            .setTitle("Lesezeichen löschen")
-            .setMultiChoiceItems(list.map { it.first }.toTypedArray(), checked) { _, which, isChecked ->
-                checked[which] = isChecked
+        if (list.isEmpty()) {
+            toast("Keine Lesezeichen mehr")
+            return
+        }
+        showMenu(
+            "Lesezeichen löschen",
+            list.map { "✕  " + it.first } + "Fertig",
+            message = "Antippen zum Löschen."
+        ) { which ->
+            if (which in list.indices) {
+                list.removeAt(which)
+                saveBookmarks(list)
+                deleteBookmarks()
             }
-            .setPositiveButton("Löschen") { _, _ ->
-                saveBookmarks(list.filterIndexed { i, _ -> !checked[i] })
-            }
-            .setNegativeButton("Abbrechen", null)
-            .show()
+        }
     }
 
     private fun browserMenu() {
-        val items = arrayOf(
+        val items = listOf(
             "★  Lesezeichen",
             "＋  Diese Seite als Lesezeichen speichern",
             "✕  Lesezeichen löschen …",
             "↻  Neu laden",
             "⌂  Startseite (Google)",
             "🖥  Ansicht: " + if (browser.desktop) "Desktop → Handy" else "Handy → Desktop",
-            "▣  Bildgröße der Videos: " + WebScreen.FILL_SHORT[browser.fillMode]
+            "▣  Bildgröße der Videos: " + WebScreen.FILL_SHORT[browser.fillMode],
+            "Schließen"
         )
-        AlertDialog.Builder(this)
-            .setItems(items) { _, which ->
-                when (which) {
-                    0 -> showBookmarks()
-                    1 -> addBookmark()
-                    2 -> deleteBookmarks()
-                    3 -> browser.reload()
-                    4 -> browser.load(BROWSER_HOME)
-                    5 -> browser.desktop = !browser.desktop
-                    6 -> chooseWebFill(browser)
-                }
+        showMenu("Browser", items) { which ->
+            when (which) {
+                0 -> showBookmarks()
+                1 -> addBookmark()
+                2 -> deleteBookmarks()
+                3 -> browser.reload()
+                4 -> browser.load(BROWSER_HOME)
+                5 -> browser.desktop = !browser.desktop
+                6 -> chooseWebFill(browser)
             }
-            .show()
+        }
     }
 
     // ---------- Fahrmodus ----------
@@ -780,11 +832,9 @@ class MainActivity : ComponentActivity() {
     private fun refreshList() {
         val all = Library.videos(this)
         val tab = currentTab()
+        favCache = Library.favorites(this)
         shown = when (tab) {
-            TAB_FAV -> {
-                val favs = Library.favorites(this)
-                all.filter { it.uri in favs }
-            }
+            TAB_FAV -> all.filter { it.uri in favCache }
             TAB_RECENT -> all
                 .map { it to Library.lastPlayed(this, it.uri) }
                 .filter { it.second > 0L }
@@ -798,7 +848,7 @@ class MainActivity : ComponentActivity() {
         countText.text = if (shown.size == 1) "1 Video" else "${shown.size} Videos"
         emptyText.text = when {
             all.isEmpty() ->
-                "Noch keine Videos.\n\nTippe auf „+ Hinzufügen“: einzelne Videos, einen Ordner (auch versteckte) oder das ganze Handy durchsuchen."
+                "Noch keine Videos.\n\nTippe auf „+ Videos“: einzelne Videos, einen Ordner (auch versteckte) oder das ganze Handy durchsuchen."
             tab == TAB_FAV ->
                 "Noch keine Favoriten.\n\nTippe auf den Stern ☆ an einem Video, um es hier zu sammeln."
             tab == TAB_RECENT -> "Noch nichts angesehen."
@@ -810,42 +860,42 @@ class MainActivity : ComponentActivity() {
 
     private fun videoMenu(position: Int) {
         val video = shown.getOrNull(position) ?: return
-        val fav = Library.isFavorite(this, video.uri)
-        AlertDialog.Builder(this)
-            .setTitle(video.title)
-            .setItems(
-                arrayOf(
-                    if (fav) "☆  Aus Favoriten entfernen" else "★  Zu Favoriten",
-                    "▶  Von vorne abspielen",
-                    "✕  Aus der Liste entfernen"
-                )
-            ) { _, which ->
-                when (which) {
-                    0 -> {
-                        Library.toggleFavorite(this, video.uri)
-                        refreshList()
-                    }
-                    1 -> {
-                        PlayerHolder.playList(this, shown, position, fromStart = true)
-                        applySpeed()
-                        showPlayer()
-                    }
-                    2 -> confirmRemove(video)
+        val fav = video.uri in favCache
+        showMenu(
+            video.title,
+            listOf(
+                if (fav) "☆  Aus Favoriten entfernen" else "★  Zu Favoriten",
+                "▶  Von vorne abspielen",
+                "✕  Aus der Liste entfernen",
+                "Abbrechen"
+            )
+        ) { which ->
+            when (which) {
+                0 -> {
+                    Library.toggleFavorite(this, video.uri)
+                    refreshList()
                 }
+                1 -> {
+                    PlayerHolder.playList(this, shown, position, fromStart = true)
+                    applySpeed()
+                    showPlayer()
+                }
+                2 -> confirmRemove(video)
             }
-            .show()
+        }
     }
 
     private fun confirmRemove(video: Library.Video) {
-        AlertDialog.Builder(this)
-            .setTitle("Video entfernen?")
-            .setMessage(video.title + "\n\nDie Datei selbst bleibt auf dem Handy.")
-            .setPositiveButton("Entfernen") { _, _ ->
+        showMenu(
+            "Video entfernen?",
+            listOf("✕  Entfernen", "Abbrechen"),
+            message = video.title + "\n\nDie Datei selbst bleibt auf dem Handy."
+        ) { which ->
+            if (which == 0) {
                 Library.remove(this, video.uri)
                 refreshList()
             }
-            .setNegativeButton("Abbrechen", null)
-            .show()
+        }
     }
 
     private fun displayName(uri: Uri): String {
@@ -910,7 +960,7 @@ class MainActivity : ComponentActivity() {
             }
 
             val star = v.findViewById<TextView>(R.id.star)
-            val fav = Library.isFavorite(this@MainActivity, video.uri)
+            val fav = video.uri in favCache
             star.text = if (fav) "★" else "☆"
             star.setTextColor(
                 ContextCompat.getColor(this@MainActivity, if (fav) R.color.accent else R.color.text)
@@ -921,7 +971,12 @@ class MainActivity : ComponentActivity() {
             }
 
             val img = v.findViewById<ImageView>(R.id.thumb)
-            val bmp = Thumbs.get(this@MainActivity, video.uri) { notifyDataSetChanged() }
+            img.tag = video.uri
+            val bmp = Thumbs.get(this@MainActivity, video.uri) {
+                // Nur dieses eine Bild setzen statt die ganze Liste neu aufzubauen
+                val ready = Thumbs.peek(video.uri)
+                if (ready != null && img.tag == video.uri) img.setImageBitmap(ready)
+            }
             if (bmp != null) img.setImageBitmap(bmp) else img.setImageDrawable(null)
             return v
         }
