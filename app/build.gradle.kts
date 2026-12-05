@@ -11,8 +11,8 @@ android {
         applicationId = "de.nico.autovideo"
         minSdk = 26
         targetSdk = 35
-        versionCode = 6
-        versionName = "2.1"
+        versionCode = 7
+        versionName = "2.3"
     }
 
     buildTypes {
@@ -32,6 +32,8 @@ android {
 dependencies {
     implementation("androidx.core:core-ktx:1.13.1")
     implementation("androidx.activity:activity-ktx:1.9.3")
+    // Webansicht wie normales Chrome (für TikTok-Login)
+    implementation("androidx.webkit:webkit:1.12.1")
     // Ganze Ordner durchsuchen
     implementation("androidx.documentfile:documentfile:1.0.1")
     // Video-Player + Mediensitzung
