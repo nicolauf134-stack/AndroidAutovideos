@@ -11,8 +11,8 @@ android {
         applicationId = "de.nico.autovideo"
         minSdk = 26
         targetSdk = 35
-        versionCode = 9
-        versionName = "2.5"
+        versionCode = 10
+        versionName = "3.0"
     }
 
     buildTypes {
