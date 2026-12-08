@@ -1,0 +1,221 @@
+package de.nico.autovideo
+
+import android.annotation.SuppressLint
+import android.bluetooth.BluetoothAdapter
+import android.bluetooth.BluetoothDevice
+import android.bluetooth.BluetoothSocket
+import android.content.Context
+import java.io.InputStream
+import java.io.OutputStream
+import java.util.UUID
+
+/**
+ * Liest Fahrzeugdaten über einen Bluetooth-OBD2-Adapter (ELM327).
+ * Nur Lesen – es wird nichts am Auto verändert.
+ */
+object Obd {
+    interface Listener {
+        fun onData(d: Data)
+        fun onStatus(s: String)
+    }
+
+    data class Data(
+        var rpm: Int? = null,
+        var speed: Int? = null,
+        var coolant: Int? = null,
+        var load: Int? = null,
+        var intakeTemp: Int? = null,
+        var throttle: Int? = null,
+        var mapKpa: Int? = null,
+        var voltage: String? = null
+    )
+
+    private val SPP: UUID = UUID.fromString("00001101-0000-1000-8000-00805F9B34FB")
+    private var socket: BluetoothSocket? = null
+    private var inp: InputStream? = null
+    private var out: OutputStream? = null
+    private var thread: Thread? = null
+    @Volatile private var running = false
+    @Volatile private var listener: Listener? = null
+    private val data = Data()
+
+    val isConnected: Boolean get() = running
+
+    fun adapterOff(): Boolean {
+        val a = BluetoothAdapter.getDefaultAdapter() ?: return true
+        return !a.isEnabled
+    }
+
+    @SuppressLint("MissingPermission")
+    fun pairedDevices(context: Context): List<BluetoothDevice> {
+        return try {
+            val a = BluetoothAdapter.getDefaultAdapter() ?: return emptyList()
+            if (!a.isEnabled) return emptyList()
+            a.bondedDevices?.toList() ?: emptyList()
+        } catch (e: Exception) {
+            emptyList()
+        }
+    }
+
+    @SuppressLint("MissingPermission")
+    fun connect(context: Context, device: BluetoothDevice, l: Listener) {
+        disconnect()
+        listener = l
+        running = true
+        l.onStatus("Verbinde …")
+        val t = Thread {
+            try {
+                try { BluetoothAdapter.getDefaultAdapter()?.cancelDiscovery() } catch (e: Exception) {}
+                val s = device.createRfcommSocketToServiceRecord(SPP)
+                socket = s
+                s.connect()
+                inp = s.inputStream
+                out = s.outputStream
+                l.onStatus("Verbunden, starte …")
+                initElm()
+                l.onStatus("Verbunden")
+                loop()
+            } catch (e: Exception) {
+                l.onStatus("Keine Verbindung: ${e.message ?: "Fehler"}")
+                closeQuiet()
+                running = false
+            }
+        }
+        thread = t
+        t.start()
+    }
+
+    fun disconnect() {
+        running = false
+        try { thread?.interrupt() } catch (e: Exception) {}
+        thread = null
+        closeQuiet()
+        listener = null
+    }
+
+    private fun closeQuiet() {
+        try { inp?.close() } catch (e: Exception) {}
+        try { out?.close() } catch (e: Exception) {}
+        try { socket?.close() } catch (e: Exception) {}
+        inp = null
+        out = null
+        socket = null
+    }
+
+    private fun initElm() {
+        // ATS1 (Leerzeichen an) hilft beim Zerlegen der Antworten
+        for (cmd in listOf("ATZ", "ATE0", "ATL0", "ATH0", "ATS1", "ATSP0")) {
+            send(cmd)
+            Thread.sleep(120)
+        }
+    }
+
+    private fun loop() {
+        while (running) {
+            try {
+                pid("0C")?.let { if (it.size >= 2) data.rpm = ((it[0] * 256) + it[1]) / 4 }
+                pid("0D")?.let { if (it.isNotEmpty()) data.speed = it[0] }
+                pid("05")?.let { if (it.isNotEmpty()) data.coolant = it[0] - 40 }
+                pid("04")?.let { if (it.isNotEmpty()) data.load = it[0] * 100 / 255 }
+                pid("0F")?.let { if (it.isNotEmpty()) data.intakeTemp = it[0] - 40 }
+                pid("11")?.let { if (it.isNotEmpty()) data.throttle = it[0] * 100 / 255 }
+                pid("0B")?.let { if (it.isNotEmpty()) data.mapKpa = it[0] }
+                data.voltage = readVoltage()
+                listener?.onData(data)
+                Thread.sleep(200)
+            } catch (e: InterruptedException) {
+                break
+            } catch (e: Exception) {
+                listener?.onStatus("Verbindung verloren")
+                break
+            }
+        }
+        closeQuiet()
+        running = false
+    }
+
+    private fun readVoltage(): String? {
+        val r = send("ATRV").replace("\r", " ").replace(">", " ").trim()
+        val m = Regex("([0-9]+\\.[0-9]+)").find(r) ?: return null
+        return m.groupValues[1] + " V"
+    }
+
+    private fun pid(pidHex: String): IntArray? {
+        val resp = send("01$pidHex")
+        val tokens = tokenize(resp)
+        val idx = findSeq(tokens, "41", pidHex.uppercase())
+        if (idx < 0) return null
+        val rest = tokens.drop(idx + 2)
+        if (rest.isEmpty()) return null
+        return rest.mapNotNull { it.toIntOrNull(16) }.toIntArray()
+    }
+
+    fun readDtcs(cb: (List<String>) -> Unit) {
+        Thread {
+            val list = ArrayList<String>()
+            try {
+                val tokens = tokenize(send("03"))
+                val idx = findSeq1(tokens, "43")
+                if (idx >= 0) {
+                    var i = idx + 1
+                    while (i + 1 < tokens.size) {
+                        val b1 = tokens[i].toIntOrNull(16) ?: break
+                        val b2 = tokens[i + 1].toIntOrNull(16) ?: break
+                        if (b1 != 0 || b2 != 0) list.add(decodeDtc(b1, b2))
+                        i += 2
+                    }
+                }
+            } catch (e: Exception) {}
+            cb(list)
+        }.start()
+    }
+
+    private fun decodeDtc(b1: Int, b2: Int): String {
+        val letters = charArrayOf('P', 'C', 'B', 'U')
+        val l = letters[(b1 shr 6) and 0x3]
+        val d1 = (b1 shr 4) and 0x3
+        val d2 = b1 and 0xF
+        val d3 = (b2 shr 4) and 0xF
+        val d4 = b2 and 0xF
+        return "%c%d%X%X%X".format(l, d1, d2, d3, d4)
+    }
+
+    private fun tokenize(s: String): List<String> =
+        s.replace("\r", " ").replace("\n", " ").replace(">", " ")
+            .trim().split(Regex("\\s+"))
+            .filter { it.length == 2 && it.all { c -> c.isDigit() || c in 'A'..'F' || c in 'a'..'f' } }
+            .map { it.uppercase() }
+
+    private fun findSeq(tokens: List<String>, a: String, b: String): Int {
+        for (i in 0 until tokens.size - 1) if (tokens[i] == a && tokens[i + 1] == b) return i
+        return -1
+    }
+
+    private fun findSeq1(tokens: List<String>, a: String): Int {
+        for (i in tokens.indices) if (tokens[i] == a) return i
+        return -1
+    }
+
+    @Synchronized
+    private fun send(cmd: String): String {
+        val o = out ?: return ""
+        val i = inp ?: return ""
+        o.write((cmd + "\r").toByteArray())
+        o.flush()
+        val sb = StringBuilder()
+        val buf = ByteArray(128)
+        val deadline = System.currentTimeMillis() + 2500
+        while (System.currentTimeMillis() < deadline) {
+            if (i.available() > 0) {
+                val n = i.read(buf)
+                if (n > 0) {
+                    sb.append(String(buf, 0, n))
+                    if (sb.contains('>')) break
+                }
+            } else {
+                Thread.sleep(15)
+            }
+        }
+        return sb.toString()
+    }
+}

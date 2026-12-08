@@ -1,7 +1,9 @@
 package de.nico.autovideo
 
 import android.Manifest
+import android.annotation.SuppressLint
 import android.app.AlertDialog
+import android.bluetooth.BluetoothDevice
 import android.content.ComponentName
 import android.content.Intent
 import android.content.pm.PackageManager
@@ -18,10 +20,14 @@ import android.view.WindowManager
 import android.webkit.WebView
 import android.widget.BaseAdapter
 import android.widget.Button
+import android.widget.CheckBox
 import android.widget.FrameLayout
 import android.widget.GridView
+import android.widget.HorizontalScrollView
 import android.widget.ImageView
 import android.widget.LinearLayout
+import android.widget.ScrollView
+import android.widget.SeekBar
 import android.widget.TextView
 import android.widget.Toast
 import androidx.activity.ComponentActivity
@@ -50,6 +56,7 @@ class MainActivity : ComponentActivity() {
     private lateinit var playerPanel: View
     private lateinit var webPanel: View
     private lateinit var webBar: View
+    private lateinit var obdPanel: View
     private lateinit var playerView: PlayerView
     private lateinit var backButton: Button
     private lateinit var playerFill: Button
@@ -61,6 +68,16 @@ class MainActivity : ComponentActivity() {
     private lateinit var emptyText: TextView
     private lateinit var tiktok: TikTokWeb
 
+    private lateinit var obdStatus: TextView
+    private lateinit var obdRpm: TextView
+    private lateinit var obdSpeed: TextView
+    private lateinit var obdCoolant: TextView
+    private lateinit var obdBoost: TextView
+    private lateinit var obdThrottle: TextView
+    private lateinit var obdLoad: TextView
+    private lateinit var obdIntake: TextView
+    private lateinit var obdVolt: TextView
+
     private lateinit var player: Player
     private var controllerFuture: ListenableFuture<MediaController>? = null
     private var started = false
@@ -68,8 +85,14 @@ class MainActivity : ComponentActivity() {
     private var motionHeld = false
     private var videos: List<Library.Video> = emptyList()
     private val adapter = VideoAdapter()
+    private var afterBt: (() -> Unit)? = null
 
     private val motionListener: () -> Unit = { updateDriveState() }
+
+    private val obdListener = object : Obd.Listener {
+        override fun onData(d: Obd.Data) { runOnUiThread { if (!isFinishing) updateObd(d) } }
+        override fun onStatus(s: String) { runOnUiThread { if (!isFinishing) obdStatus.text = s } }
+    }
 
     private val playerListener = object : Player.Listener {
         override fun onIsPlayingChanged(isPlaying: Boolean) {
@@ -110,6 +133,14 @@ class MainActivity : ComponentActivity() {
             MotionState.retryGps(this)
         }
 
+    private val btPermLauncher =
+        registerForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
+            val a = afterBt
+            afterBt = null
+            if (granted) a?.invoke()
+            else Toast.makeText(this, "Ohne Bluetooth-Berechtigung keine Auto-Daten.", Toast.LENGTH_LONG).show()
+        }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         setContentView(R.layout.activity_main)
@@ -119,6 +150,7 @@ class MainActivity : ComponentActivity() {
         playerPanel = findViewById(R.id.playerPanel)
         webPanel = findViewById(R.id.webPanel)
         webBar = findViewById(R.id.webBar)
+        obdPanel = findViewById(R.id.obdPanel)
         playerView = findViewById(R.id.playerView)
         backButton = findViewById(R.id.backButton)
         playerFill = findViewById(R.id.playerFill)
@@ -128,6 +160,16 @@ class MainActivity : ComponentActivity() {
         webDesktop = findViewById(R.id.webDesktop)
         grid = findViewById(R.id.grid)
         emptyText = findViewById(R.id.emptyText)
+
+        obdStatus = findViewById(R.id.obdStatus)
+        obdRpm = findViewById(R.id.obdRpm)
+        obdSpeed = findViewById(R.id.obdSpeed)
+        obdCoolant = findViewById(R.id.obdCoolant)
+        obdBoost = findViewById(R.id.obdBoost)
+        obdThrottle = findViewById(R.id.obdThrottle)
+        obdLoad = findViewById(R.id.obdLoad)
+        obdIntake = findViewById(R.id.obdIntake)
+        obdVolt = findViewById(R.id.obdVolt)
 
         tiktok = TikTokWeb(
             this,
@@ -166,6 +208,8 @@ class MainActivity : ComponentActivity() {
         }
 
         findViewById<Button>(R.id.tiktokButton).setOnClickListener { showTikTok() }
+        findViewById<Button>(R.id.klangButton).setOnClickListener { showEq() }
+        findViewById<Button>(R.id.obdButton).setOnClickListener { showObd() }
         findViewById<Button>(R.id.addButton).setOnClickListener {
             pickVideos.launch(arrayOf("video/*"))
         }
@@ -189,6 +233,9 @@ class MainActivity : ComponentActivity() {
             tiktok.desktop = !tiktok.desktop
             updateDesktopLabel()
         }
+        findViewById<Button>(R.id.obdBack).setOnClickListener { showLibrary() }
+        findViewById<Button>(R.id.obdConnect).setOnClickListener { connectObd() }
+        findViewById<Button>(R.id.obdDtc).setOnClickListener { readDtc() }
         findViewById<Button>(R.id.driveBack).setOnClickListener { showLibrary() }
         drivePlayPause.setOnClickListener { PlayerHolder.togglePlay(this) }
 
@@ -223,6 +270,7 @@ class MainActivity : ComponentActivity() {
     override fun onStop() {
         started = false
         syncMotion()
+        Obd.disconnect()
         player.removeListener(playerListener)
         playerView.player = null
         controllerFuture?.let { MediaController.releaseFuture(it) }
@@ -261,6 +309,182 @@ class MainActivity : ComponentActivity() {
             MotionState.release()
             motionHeld = false
         }
+    }
+
+    // ---------- Klang (Equalizer) ----------
+
+    private fun showEq() {
+        if (!AudioFx.isAvailable(this)) {
+            Toast.makeText(this, "Equalizer wird auf diesem Gerät nicht unterstützt.", Toast.LENGTH_LONG).show()
+            return
+        }
+        val ctx = this
+        val dp = resources.displayMetrics.density
+        fun d(v: Int) = (v * dp).toInt()
+        val root = LinearLayout(ctx)
+        root.orientation = LinearLayout.VERTICAL
+        root.setPadding(d(16), d(8), d(16), d(8))
+
+        val enable = CheckBox(ctx)
+        enable.text = "Klang-Effekte an"
+        enable.isChecked = AudioFx.enabled
+        enable.setOnCheckedChangeListener { _, c -> AudioFx.setEnabled(ctx, c) }
+        root.addView(enable)
+
+        val profLabel = TextView(ctx)
+        profLabel.text = "Profile"
+        profLabel.setPadding(0, d(8), 0, d(4))
+        root.addView(profLabel)
+
+        val profScroll = HorizontalScrollView(ctx)
+        val profRow = LinearLayout(ctx)
+        profRow.orientation = LinearLayout.HORIZONTAL
+        for (p in AudioFx.profiles) {
+            val b = Button(ctx)
+            b.text = p.label
+            b.setOnClickListener {
+                AudioFx.applyProfile(ctx, p.id)
+                enable.isChecked = true
+            }
+            profRow.addView(b)
+        }
+        profScroll.addView(profRow)
+        root.addView(profScroll)
+
+        val (min, max) = AudioFx.levelRange()
+        val bandLabel = TextView(ctx)
+        bandLabel.text = "Feineinstellung"
+        bandLabel.setPadding(0, d(12), 0, d(4))
+        root.addView(bandLabel)
+
+        for (b in 0 until AudioFx.bandCount()) {
+            val hz = AudioFx.bandFreqHz(b)
+            val t = TextView(ctx)
+            t.text = if (hz >= 1000) "${hz / 1000} kHz" else "$hz Hz"
+            root.addView(t)
+            val sb = SeekBar(ctx)
+            sb.max = max - min
+            sb.progress = (AudioFx.bandLevel(b) - min).coerceIn(0, max - min)
+            sb.setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
+                override fun onProgressChanged(s: SeekBar?, p: Int, fromUser: Boolean) {
+                    if (fromUser) AudioFx.setBand(ctx, b, min + p)
+                }
+                override fun onStartTrackingTouch(s: SeekBar?) {}
+                override fun onStopTrackingTouch(s: SeekBar?) {}
+            })
+            root.addView(sb)
+        }
+
+        val bassLabel = TextView(ctx)
+        bassLabel.text = "Bass-Boost"
+        bassLabel.setPadding(0, d(12), 0, d(4))
+        root.addView(bassLabel)
+        val bassSb = SeekBar(ctx)
+        bassSb.max = 1000
+        bassSb.progress = AudioFx.bassStrength().coerceIn(0, 1000)
+        bassSb.setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
+            override fun onProgressChanged(s: SeekBar?, p: Int, fromUser: Boolean) {
+                if (fromUser) AudioFx.setBass(ctx, p)
+            }
+            override fun onStartTrackingTouch(s: SeekBar?) {}
+            override fun onStopTrackingTouch(s: SeekBar?) {}
+        })
+        root.addView(bassSb)
+
+        val scroll = ScrollView(ctx)
+        scroll.addView(root)
+        AlertDialog.Builder(ctx)
+            .setTitle("Klang")
+            .setView(scroll)
+            .setPositiveButton("Fertig", null)
+            .show()
+    }
+
+    // ---------- Auto-Daten (OBD2) ----------
+
+    private fun showObd() {
+        if (webPanel.visibility == View.VISIBLE) tiktok.pause()
+        libraryPanel.visibility = View.GONE
+        playerPanel.visibility = View.GONE
+        webPanel.visibility = View.GONE
+        obdPanel.visibility = View.VISIBLE
+        backCallback.isEnabled = true
+        updateDriveState()
+    }
+
+    private fun ensureBtPermission(action: () -> Unit) {
+        if (Build.VERSION.SDK_INT >= 31 &&
+            ContextCompat.checkSelfPermission(this, Manifest.permission.BLUETOOTH_CONNECT) !=
+            PackageManager.PERMISSION_GRANTED
+        ) {
+            afterBt = action
+            btPermLauncher.launch(Manifest.permission.BLUETOOTH_CONNECT)
+        } else {
+            action()
+        }
+    }
+
+    @SuppressLint("MissingPermission")
+    private fun deviceName(d: BluetoothDevice): String =
+        try { d.name ?: d.address } catch (e: Exception) { d.address }
+
+    private fun connectObd() {
+        ensureBtPermission {
+            if (Obd.adapterOff()) {
+                Toast.makeText(this, "Bitte Bluetooth am Handy einschalten.", Toast.LENGTH_LONG).show()
+                return@ensureBtPermission
+            }
+            val devices = Obd.pairedDevices(this)
+            if (devices.isEmpty()) {
+                AlertDialog.Builder(this)
+                    .setTitle("Kein Adapter gefunden")
+                    .setMessage("Koppel zuerst deinen OBD2-Bluetooth-Adapter in den Bluetooth-Einstellungen des Handys (meist PIN 1234 oder 0000). Dann hier erneut auf „Verbinden“.")
+                    .setPositiveButton("OK", null)
+                    .show()
+                return@ensureBtPermission
+            }
+            val names = devices.map { deviceName(it) }.toTypedArray()
+            AlertDialog.Builder(this)
+                .setTitle("OBD2-Adapter wählen")
+                .setItems(names) { _, which -> Obd.connect(this, devices[which], obdListener) }
+                .show()
+        }
+    }
+
+    private fun readDtc() {
+        if (!Obd.isConnected) {
+            Toast.makeText(this, "Erst verbinden.", Toast.LENGTH_SHORT).show()
+            return
+        }
+        Toast.makeText(this, "Lese Fehlercodes …", Toast.LENGTH_SHORT).show()
+        Obd.readDtcs { list ->
+            runOnUiThread {
+                if (isFinishing) return@runOnUiThread
+                val msg = if (list.isEmpty()) "Keine gespeicherten Fehlercodes."
+                else list.joinToString("\n") + "\n\n(Codes selbst nachschlagen. Löschen geht nur mit richtigem Diagnosegerät wie VCDS.)"
+                AlertDialog.Builder(this)
+                    .setTitle("Fehlercodes")
+                    .setMessage(msg)
+                    .setPositiveButton("OK", null)
+                    .show()
+            }
+        }
+    }
+
+    private fun updateObd(d: Obd.Data) {
+        fun s(v: Int?, unit: String) = if (v == null) "—" else "$v $unit"
+        obdRpm.text = "Drehzahl: " + s(d.rpm, "U/min")
+        obdSpeed.text = "Tempo: " + s(d.speed, "km/h")
+        obdCoolant.text = "Kühlwasser: " + s(d.coolant, "°C")
+        val boost = d.mapKpa?.let { it - 101 }
+        obdBoost.text = "Ladedruck: " + (
+            if (d.mapKpa == null) "—"
+            else "${d.mapKpa} kPa" + (if (boost != null && boost > 0) "  (+$boost)" else "")
+            )
+        obdThrottle.text = "Gaspedal: " + s(d.throttle, "%")
+        obdLoad.text = "Motorlast: " + s(d.load, "%")
+        obdIntake.text = "Ansaugluft: " + s(d.intakeTemp, "°C")
+        obdVolt.text = "Spannung: " + (d.voltage ?: "—")
     }
 
     // ---------- Speicherzugriff (auch versteckte / .nomedia-Videos) ----------
@@ -359,6 +583,7 @@ class MainActivity : ComponentActivity() {
         if (webPanel.visibility == View.VISIBLE) tiktok.pause()
         libraryPanel.visibility = View.GONE
         webPanel.visibility = View.GONE
+        obdPanel.visibility = View.GONE
         playerPanel.visibility = View.VISIBLE
         backCallback.isEnabled = true
         window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
@@ -369,6 +594,7 @@ class MainActivity : ComponentActivity() {
         if (player.isPlaying) player.pause()
         libraryPanel.visibility = View.GONE
         playerPanel.visibility = View.GONE
+        obdPanel.visibility = View.GONE
         webPanel.visibility = View.VISIBLE
         backCallback.isEnabled = true
         window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
@@ -381,6 +607,7 @@ class MainActivity : ComponentActivity() {
         if (webPanel.visibility == View.VISIBLE) tiktok.pause()
         playerPanel.visibility = View.GONE
         webPanel.visibility = View.GONE
+        obdPanel.visibility = View.GONE
         libraryPanel.visibility = View.VISIBLE
         backCallback.isEnabled = false
         window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)

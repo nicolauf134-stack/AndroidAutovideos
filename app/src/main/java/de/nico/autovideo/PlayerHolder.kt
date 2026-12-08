@@ -1,6 +1,7 @@
 package de.nico.autovideo
 
 import android.content.Context
+import android.media.AudioManager
 import android.os.Handler
 import android.os.Looper
 import android.widget.Toast
@@ -49,6 +50,15 @@ object PlayerHolder {
             .setSeekBackIncrementMs(30_000)
             .setSeekForwardIncrementMs(30_000)
             .build()
+        // Feste Audio-Sitzung, an die die Klang-Effekte gehängt werden
+        try {
+            val am = app.getSystemService(Context.AUDIO_SERVICE) as AudioManager
+            val sid = am.generateAudioSessionId()
+            if (sid != AudioManager.ERROR) {
+                p.setAudioSessionId(sid)
+                AudioFx.init(app, sid)
+            }
+        } catch (e: Exception) {}
         p.addListener(object : Player.Listener {
             override fun onIsPlayingChanged(isPlaying: Boolean) {
                 savePosition()

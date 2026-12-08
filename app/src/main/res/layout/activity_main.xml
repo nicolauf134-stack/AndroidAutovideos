@@ -13,52 +13,69 @@
         android:background="#121212"
         android:orientation="vertical">
 
-        <LinearLayout
+        <TextView
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
-            android:gravity="center_vertical"
-            android:orientation="horizontal"
-            android:padding="6dp">
+            android:paddingStart="12dp"
+            android:paddingTop="8dp"
+            android:text="AutoVideo"
+            android:textColor="#FFFFFF"
+            android:textSize="20sp"
+            android:textStyle="bold" />
 
-            <TextView
-                android:layout_width="0dp"
-                android:layout_height="wrap_content"
-                android:layout_weight="1"
-                android:ellipsize="end"
-                android:maxLines="1"
-                android:paddingStart="8dp"
-                android:text="AutoVideo"
-                android:textColor="#FFFFFF"
-                android:textSize="20sp"
-                android:textStyle="bold" />
+        <HorizontalScrollView
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:scrollbars="none">
 
-            <Button
-                android:id="@+id/tiktokButton"
+            <LinearLayout
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
-                android:text="TikTok" />
+                android:orientation="horizontal"
+                android:padding="4dp">
 
-            <Button
-                android:id="@+id/addButton"
-                android:layout_width="wrap_content"
-                android:layout_height="wrap_content"
-                android:layout_marginStart="4dp"
-                android:text="+ Videos" />
+                <Button
+                    android:id="@+id/tiktokButton"
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:text="TikTok" />
 
-            <Button
-                android:id="@+id/addFolderButton"
-                android:layout_width="wrap_content"
-                android:layout_height="wrap_content"
-                android:layout_marginStart="4dp"
-                android:text="+ Ordner" />
+                <Button
+                    android:id="@+id/addButton"
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:layout_marginStart="4dp"
+                    android:text="+ Videos" />
 
-            <Button
-                android:id="@+id/scanButton"
-                android:layout_width="wrap_content"
-                android:layout_height="wrap_content"
-                android:layout_marginStart="4dp"
-                android:text="Suchen" />
-        </LinearLayout>
+                <Button
+                    android:id="@+id/addFolderButton"
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:layout_marginStart="4dp"
+                    android:text="+ Ordner" />
+
+                <Button
+                    android:id="@+id/scanButton"
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:layout_marginStart="4dp"
+                    android:text="Suchen" />
+
+                <Button
+                    android:id="@+id/klangButton"
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:layout_marginStart="4dp"
+                    android:text="Klang" />
+
+                <Button
+                    android:id="@+id/obdButton"
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:layout_marginStart="4dp"
+                    android:text="Auto-Daten" />
+            </LinearLayout>
+        </HorizontalScrollView>
 
         <TextView
             android:id="@+id/emptyText"
@@ -177,6 +194,81 @@
                 android:layout_width="match_parent"
                 android:layout_height="match_parent" />
         </FrameLayout>
+    </LinearLayout>
+
+    <!-- Auto-Daten (OBD2) -->
+    <LinearLayout
+        android:id="@+id/obdPanel"
+        android:layout_width="match_parent"
+        android:layout_height="match_parent"
+        android:background="#0A0A0A"
+        android:orientation="vertical"
+        android:visibility="gone">
+
+        <HorizontalScrollView
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:background="#121212"
+            android:scrollbars="none">
+
+            <LinearLayout
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:orientation="horizontal"
+                android:padding="2dp">
+
+                <Button
+                    android:id="@+id/obdBack"
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:text="← Liste" />
+
+                <Button
+                    android:id="@+id/obdConnect"
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:layout_marginStart="4dp"
+                    android:text="Verbinden" />
+
+                <Button
+                    android:id="@+id/obdDtc"
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:layout_marginStart="4dp"
+                    android:text="Fehler lesen" />
+            </LinearLayout>
+        </HorizontalScrollView>
+
+        <TextView
+            android:id="@+id/obdStatus"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:padding="10dp"
+            android:text="Nicht verbunden"
+            android:textColor="#BBBBBB"
+            android:textSize="15sp" />
+
+        <ScrollView
+            android:layout_width="match_parent"
+            android:layout_height="0dp"
+            android:layout_weight="1">
+
+            <LinearLayout
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:orientation="vertical"
+                android:padding="16dp">
+
+                <TextView android:id="@+id/obdRpm" android:layout_width="match_parent" android:layout_height="wrap_content" android:paddingBottom="12dp" android:text="Drehzahl: —" android:textColor="#FFFFFF" android:textSize="22sp" />
+                <TextView android:id="@+id/obdSpeed" android:layout_width="match_parent" android:layout_height="wrap_content" android:paddingBottom="12dp" android:text="Tempo: —" android:textColor="#FFFFFF" android:textSize="22sp" />
+                <TextView android:id="@+id/obdCoolant" android:layout_width="match_parent" android:layout_height="wrap_content" android:paddingBottom="12dp" android:text="Kühlwasser: —" android:textColor="#FFFFFF" android:textSize="22sp" />
+                <TextView android:id="@+id/obdBoost" android:layout_width="match_parent" android:layout_height="wrap_content" android:paddingBottom="12dp" android:text="Ladedruck: —" android:textColor="#FFFFFF" android:textSize="22sp" />
+                <TextView android:id="@+id/obdThrottle" android:layout_width="match_parent" android:layout_height="wrap_content" android:paddingBottom="12dp" android:text="Gaspedal: —" android:textColor="#FFFFFF" android:textSize="22sp" />
+                <TextView android:id="@+id/obdLoad" android:layout_width="match_parent" android:layout_height="wrap_content" android:paddingBottom="12dp" android:text="Motorlast: —" android:textColor="#FFFFFF" android:textSize="22sp" />
+                <TextView android:id="@+id/obdIntake" android:layout_width="match_parent" android:layout_height="wrap_content" android:paddingBottom="12dp" android:text="Ansaugluft: —" android:textColor="#FFFFFF" android:textSize="22sp" />
+                <TextView android:id="@+id/obdVolt" android:layout_width="match_parent" android:layout_height="wrap_content" android:paddingBottom="12dp" android:text="Spannung: —" android:textColor="#FFFFFF" android:textSize="22sp" />
+            </LinearLayout>
+        </ScrollView>
     </LinearLayout>
 
     <!-- Fahrmodus: deckt Video und TikTok ab, Ton läuft weiter -->
