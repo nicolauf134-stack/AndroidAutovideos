@@ -1,15 +1,17 @@
 package de.nico.autovideo
 
 import android.content.Context
+import android.content.SharedPreferences
 import android.media.audiofx.BassBoost
 import android.media.audiofx.Equalizer
 import android.media.audiofx.LoudnessEnhancer
 
 /**
- * Klang-Effekte für den Ton aus AutoVideo (Equalizer, Bass-Boost, Lautheit).
- * Wirkt nur auf das, was die App abspielt, nicht auf das Auto-System.
+ * Klang-Effekte (Equalizer, Subwoofer/Bass-Boost, Lautstärke-Boost).
  *
- * Steuerung über einfache Tonregler: Subwoofer, Tiefen, Mitten, Höhen, Bass-Boost.
+ * Wirkt auf den Ton von AutoVideo und – wenn "Klang für alle Apps" an ist – auch auf
+ * andere Apps wie Spotify, die ihre Audio-Sitzung für Equalizer freigeben.
+ * Optional kann zusätzlich der systemweite Ausgang (Sitzung 0) versucht werden.
  */
 object AudioFx {
     data class Preset(
@@ -28,49 +30,139 @@ object AudioFx {
         Preset("bass", "Bass", 7, 0, 2, 30, 700, 0),
         Preset("sub", "Subwoofer", 9, -1, 1, 80, 900, 0),
         Preset("submax", "Subwoofer Max", 10, -2, 1, 100, 1000, 0),
+        Preset("deep", "Tiefbass", 8, -1, 0, 90, 800, 0),
         Preset("pop", "Pop", 4, -1, 4, 20, 400, 0),
+        Preset("hiphop", "Hip-Hop", 8, -1, 3, 60, 800, 0),
+        Preset("edm", "EDM / Elektro", 8, -2, 5, 70, 900, 0),
+        Preset("rnb", "R&B", 6, 1, 2, 40, 600, 0),
         Preset("rock", "Rock", 6, -2, 4, 25, 500, 0),
+        Preset("latin", "Latin", 5, 0, 4, 20, 400, 0),
+        Preset("jazz", "Jazz", 3, 1, 3, 0, 200, 0),
+        Preset("classic", "Klassik", 2, 0, 3, 0, 0, 0),
+        Preset("acoustic", "Akustik", 2, 2, 3, 0, 100, 0),
         Preset("treble", "Höhen klar", 1, 0, 7, 0, 100, 0),
-        Preset("vocal", "Stimme", -4, 4, 2, 0, 0, 300),
+        Preset("vocal", "Stimme / Podcast", -4, 4, 2, 0, 0, 300),
         Preset("vshape", "Bass + Höhen", 7, -4, 7, 40, 600, 0),
+        Preset("loud", "Maximal laut", 4, 2, 4, 30, 500, 600),
         Preset("night", "Nacht", 3, 2, 3, 10, 300, 900)
     )
 
     const val TONE_MIN = -10
     const val TONE_MAX = 10
-    private const val SUB_EXTRA_DB = 8f // zusätzliche Verstärkung des tiefsten Bandes bei 100 %
+    const val BOOST_MAX = 15
+    const val DEFAULT_BOOST = 6
+    private const val SUB_EXTRA_DB = 8f
+    private const val GLOBAL_SESSION = 0
 
-    private var eq: Equalizer? = null
-    private var bass: BassBoost? = null
-    private var loud: LoudnessEnhancer? = null
-    private var appContext: Context? = null
-    private var available = false
+    private class Chain(val session: Int) {
+        var eq: Equalizer? = null
+        var bass: BassBoost? = null
+        var loud: LoudnessEnhancer? = null
 
-    private fun prefs(c: Context) =
-        c.applicationContext.getSharedPreferences("audiofx", Context.MODE_PRIVATE)
-
-    fun init(context: Context, sessionId: Int) {
-        appContext = context.applicationContext
-        try {
-            eq = Equalizer(1000, sessionId)
-            try { bass = BassBoost(1000, sessionId) } catch (e: Exception) {}
-            try { loud = LoudnessEnhancer(sessionId) } catch (e: Exception) {}
-            available = true
-        } catch (e: Exception) {
-            available = false
-            return
+        fun release() {
+            try { eq?.release() } catch (e: Throwable) {}
+            try { bass?.release() } catch (e: Throwable) {}
+            try { loud?.release() } catch (e: Throwable) {}
         }
-        apply(prefs(context).getBoolean("enabled", false))
     }
 
-    fun isAvailable(context: Context): Boolean = available && eq != null
+    private val chains = LinkedHashMap<Int, Chain>()
+    private var appContext: Context? = null
+    private var ownSession = -1
+    @Volatile private var globalActive = false
+    @Volatile private var gateOpen = true
+
+    private fun prefs(c: Context): SharedPreferences =
+        c.applicationContext.getSharedPreferences("audiofx", Context.MODE_PRIVATE)
+
+    // ---------- Sitzungen ----------
+
+    /** Eigene Audio-Sitzung von AutoVideo. */
+    @Synchronized
+    fun init(context: Context, sessionId: Int) {
+        appContext = context.applicationContext
+        ownSession = sessionId
+        addSession(context, sessionId)
+    }
+
+    /** Audio-Sitzung einer anderen App (z. B. Spotify) oder des Systems hinzufügen. */
+    @Synchronized
+    fun addSession(context: Context, session: Int) {
+        appContext = context.applicationContext
+        if (chains.containsKey(session)) {
+            applyAll()
+            return
+        }
+        val ch = Chain(session)
+        try { ch.eq = Equalizer(1000, session) } catch (e: Throwable) {}
+        try { ch.bass = BassBoost(1000, session) } catch (e: Throwable) {}
+        try { ch.loud = LoudnessEnhancer(session) } catch (e: Throwable) {}
+        if (ch.eq == null && ch.bass == null && ch.loud == null) return
+        chains[session] = ch
+        applyAll()
+    }
+
+    @Synchronized
+    fun removeSession(session: Int) {
+        if (session == ownSession) return
+        chains.remove(session)?.release()
+        applyAll()
+    }
+
+    /** Wird vom Dienst "Klang für alle Apps" ein- und ausgeschaltet. */
+    @Synchronized
+    fun setGlobal(context: Context, on: Boolean) {
+        appContext = context.applicationContext
+        globalActive = on
+        if (on) {
+            if (systemWide(context)) addSession(context, GLOBAL_SESSION)
+        } else {
+            val foreign = chains.keys.filter { it != ownSession }
+            for (s in foreign) chains.remove(s)?.release()
+        }
+        applyAll()
+    }
+
+    /** Ob die Effekte für andere Apps gerade wirken dürfen (z. B. nur mit Android Auto). */
+    @Synchronized
+    fun setGate(open: Boolean) {
+        gateOpen = open
+        applyAll()
+    }
+
+    @Synchronized
+    fun foreignSessionCount(): Int = chains.keys.count { it != ownSession && it != GLOBAL_SESSION }
+
+    private fun systemWideActive(): Boolean =
+        globalActive && gateOpen && chains[GLOBAL_SESSION]?.eq != null
+
+    fun isAvailable(context: Context): Boolean = chains.values.any { it.eq != null || it.loud != null }
+
+    // ---------- Einstellungen ----------
 
     val enabled: Boolean
         get() = appContext?.let { prefs(it).getBoolean("enabled", false) } ?: false
 
     fun setEnabled(context: Context, on: Boolean) {
         prefs(context).edit().putBoolean("enabled", on).apply()
-        apply(on)
+        applyAll()
+    }
+
+    fun globalWanted(c: Context) = prefs(c).getBoolean("global", false)
+    fun setGlobalWanted(c: Context, v: Boolean) { prefs(c).edit().putBoolean("global", v).apply() }
+
+    fun aaOnly(c: Context) = prefs(c).getBoolean("global_aa_only", true)
+    fun setAaOnly(c: Context, v: Boolean) { prefs(c).edit().putBoolean("global_aa_only", v).apply() }
+
+    fun systemWide(c: Context) = prefs(c).getBoolean("global0", false)
+
+    @Synchronized
+    fun setSystemWide(c: Context, v: Boolean) {
+        prefs(c).edit().putBoolean("global0", v).apply()
+        if (globalActive) {
+            if (v) addSession(c, GLOBAL_SESSION) else chains.remove(GLOBAL_SESSION)?.release()
+        }
+        applyAll()
     }
 
     fun bassDb(c: Context) = prefs(c).getInt("bassDb", 0)
@@ -78,15 +170,23 @@ object AudioFx {
     fun trebleDb(c: Context) = prefs(c).getInt("trebleDb", 0)
     fun subPct(c: Context) = prefs(c).getInt("subPct", 0)
     fun bassBoost(c: Context) = prefs(c).getInt("bassBoost", 0)
+    fun boostDb(c: Context) = prefs(c).getInt("boostDb", DEFAULT_BOOST)
 
-    fun setBassDb(c: Context, v: Int) { save(c, "bassDb", v.coerceIn(TONE_MIN, TONE_MAX)); apply(true) }
-    fun setMidDb(c: Context, v: Int) { save(c, "midDb", v.coerceIn(TONE_MIN, TONE_MAX)); apply(true) }
-    fun setTrebleDb(c: Context, v: Int) { save(c, "trebleDb", v.coerceIn(TONE_MIN, TONE_MAX)); apply(true) }
-    fun setSubPct(c: Context, v: Int) { save(c, "subPct", v.coerceIn(0, 100)); apply(true) }
-    fun setBassBoost(c: Context, v: Int) { save(c, "bassBoost", v.coerceIn(0, 1000)); apply(true) }
+    fun setBassDb(c: Context, v: Int) { saveFx(c, "bassDb", v.coerceIn(TONE_MIN, TONE_MAX)) }
+    fun setMidDb(c: Context, v: Int) { saveFx(c, "midDb", v.coerceIn(TONE_MIN, TONE_MAX)) }
+    fun setTrebleDb(c: Context, v: Int) { saveFx(c, "trebleDb", v.coerceIn(TONE_MIN, TONE_MAX)) }
+    fun setSubPct(c: Context, v: Int) { saveFx(c, "subPct", v.coerceIn(0, 100)) }
+    fun setBassBoost(c: Context, v: Int) { saveFx(c, "bassBoost", v.coerceIn(0, 1000)) }
 
-    private fun save(c: Context, key: String, v: Int) {
+    /** Lautstärke-Boost wirkt auch, wenn die übrigen Klang-Effekte aus sind. */
+    fun setBoostDb(c: Context, v: Int) {
+        prefs(c).edit().putInt("boostDb", v.coerceIn(0, BOOST_MAX)).apply()
+        applyAll()
+    }
+
+    private fun saveFx(c: Context, key: String, v: Int) {
         prefs(c).edit().putInt(key, v).putBoolean("enabled", true).apply()
+        applyAll()
     }
 
     fun applyPreset(context: Context, id: String) {
@@ -100,50 +200,83 @@ object AudioFx {
             .putInt("bassBoost", p.bassBoost)
             .putInt("loud", p.loudnessMb)
             .apply()
-        apply(true)
+        applyAll()
     }
 
-    private fun apply(on: Boolean) {
+    // ---------- Anwenden ----------
+
+    @Synchronized
+    private fun applyAll() {
         val c = appContext ?: return
-        val e = eq ?: return
+        val sys = systemWideActive()
+        for (ch in chains.values) applyTo(c, ch, sys)
+    }
+
+    private fun applyTo(c: Context, ch: Chain, systemWide: Boolean) {
+        val p = prefs(c)
+        val fxOn = p.getBoolean("enabled", false)
+        val boost = p.getInt("boostDb", DEFAULT_BOOST)
+        val foreignActive = globalActive && gateOpen
+        val active = when {
+            ch.session == GLOBAL_SESSION -> foreignActive
+            // Wirkt der systemweite Ausgang, einzelne Sitzungen nicht doppelt bearbeiten
+            systemWide -> false
+            ch.session == ownSession -> true
+            else -> foreignActive
+        }
+        val eqOn = active && fxOn
+
         try {
-            e.enabled = on
-            bass?.enabled = on
-            loud?.enabled = on
-            if (!on) return
-            val p = prefs(c)
-            val bassDb = p.getInt("bassDb", 0)
-            val midDb = p.getInt("midDb", 0)
-            val trebleDb = p.getInt("trebleDb", 0)
-            val subPct = p.getInt("subPct", 0)
-            val bb = maxOf(p.getInt("bassBoost", 0), subPct * 10)
-            val loudMb = p.getInt("loud", 0)
-
-            val range = e.bandLevelRange
-            val min = range[0].toInt()
-            val max = range[1].toInt()
-            val n = e.numberOfBands.toInt()
-
-            // tiefstes Band für den Subwoofer-Zuschlag finden
-            var lowest = 0
-            var lowestHz = Int.MAX_VALUE
-            for (b in 0 until n) {
-                val hz = e.getCenterFreq(b.toShort()) / 1000
-                if (hz < lowestHz) { lowestHz = hz; lowest = b }
+            ch.eq?.let { e ->
+                if (eqOn) setBands(e, p)
+                e.enabled = eqOn
             }
-            for (b in 0 until n) {
-                val hz = e.getCenterFreq(b.toShort()) / 1000
-                var g = when {
-                    hz < 250 -> bassDb.toFloat()
-                    hz < 4000 -> midDb.toFloat()
-                    else -> trebleDb.toFloat()
+        } catch (ex: Throwable) {}
+
+        try {
+            ch.bass?.let { b ->
+                if (eqOn) {
+                    val strength = maxOf(p.getInt("bassBoost", 0), p.getInt("subPct", 0) * 10)
+                    b.setStrength(strength.coerceIn(0, 1000).toShort())
                 }
-                if (b == lowest) g += subPct / 100f * SUB_EXTRA_DB
-                val mb = (g * 100).toInt().coerceIn(min, max)
-                e.setBandLevel(b.toShort(), mb.toShort())
+                b.enabled = eqOn
             }
-            bass?.setStrength(bb.coerceIn(0, 1000).toShort())
-            loud?.setTargetGain(loudMb)
-        } catch (ex: Exception) {}
+        } catch (ex: Throwable) {}
+
+        try {
+            ch.loud?.let { l ->
+                val gain = if (active) boost * 100 + (if (eqOn) p.getInt("loud", 0) else 0) else 0
+                if (gain > 0) l.setTargetGain(gain)
+                l.enabled = gain > 0
+            }
+        } catch (ex: Throwable) {}
+    }
+
+    private fun setBands(e: Equalizer, p: SharedPreferences) {
+        val bassDb = p.getInt("bassDb", 0)
+        val midDb = p.getInt("midDb", 0)
+        val trebleDb = p.getInt("trebleDb", 0)
+        val subPct = p.getInt("subPct", 0)
+        val range = e.bandLevelRange
+        val min = range[0].toInt()
+        val max = range[1].toInt()
+        val n = e.numberOfBands.toInt()
+        var lowest = 0
+        var lowestHz = Int.MAX_VALUE
+        for (b in 0 until n) {
+            val hz = e.getCenterFreq(b.toShort()) / 1000
+            if (hz < lowestHz) { lowestHz = hz; lowest = b }
+        }
+        for (b in 0 until n) {
+            val hz = e.getCenterFreq(b.toShort()) / 1000
+            var g = when {
+                hz < 250 -> bassDb.toFloat()
+                hz < 4000 -> midDb.toFloat()
+                else -> trebleDb.toFloat()
+            }
+            if (b == lowest) g += subPct / 100f * SUB_EXTRA_DB
+            val mb = (g * 100).toInt().coerceIn(min, max)
+            e.setBandLevel(b.toShort(), mb.toShort())
+        }
     }
 }
