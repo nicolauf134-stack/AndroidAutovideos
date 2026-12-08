@@ -20,14 +20,10 @@ import android.view.WindowManager
 import android.webkit.WebView
 import android.widget.BaseAdapter
 import android.widget.Button
-import android.widget.CheckBox
 import android.widget.FrameLayout
 import android.widget.GridView
-import android.widget.HorizontalScrollView
 import android.widget.ImageView
 import android.widget.LinearLayout
-import android.widget.ScrollView
-import android.widget.SeekBar
 import android.widget.TextView
 import android.widget.Toast
 import androidx.activity.ComponentActivity
@@ -145,6 +141,8 @@ class MainActivity : ComponentActivity() {
         super.onCreate(savedInstanceState)
         setContentView(R.layout.activity_main)
         player = PlayerHolder.get(this)
+        // "Klang für alle Apps" wieder aufnehmen, falls eingeschaltet
+        if (AudioFx.globalWanted(this)) GlobalFxService.start(this)
 
         libraryPanel = findViewById(R.id.libraryPanel)
         playerPanel = findViewById(R.id.playerPanel)
@@ -208,7 +206,7 @@ class MainActivity : ComponentActivity() {
         }
 
         findViewById<Button>(R.id.tiktokButton).setOnClickListener { showTikTok() }
-        findViewById<Button>(R.id.klangButton).setOnClickListener { showEq() }
+        findViewById<Button>(R.id.klangButton).setOnClickListener { EqDialog.show(this) }
         findViewById<Button>(R.id.obdButton).setOnClickListener { showObd() }
         findViewById<Button>(R.id.addButton).setOnClickListener {
             pickVideos.launch(arrayOf("video/*"))
@@ -309,103 +307,6 @@ class MainActivity : ComponentActivity() {
             MotionState.release()
             motionHeld = false
         }
-    }
-
-    // ---------- Klang (Equalizer) ----------
-
-    private fun showEq() {
-        if (!AudioFx.isAvailable(this)) {
-            Toast.makeText(this, "Equalizer wird auf diesem Gerät nicht unterstützt.", Toast.LENGTH_LONG).show()
-            return
-        }
-        val ctx = this
-        val dp = resources.displayMetrics.density
-        fun d(v: Int) = (v * dp).toInt()
-
-        val root = LinearLayout(ctx)
-        root.orientation = LinearLayout.VERTICAL
-        root.setPadding(d(16), d(8), d(16), d(8))
-
-        val enable = CheckBox(ctx)
-        enable.text = "Klang-Effekte an"
-        enable.isChecked = AudioFx.enabled
-        enable.setOnCheckedChangeListener { _, c -> AudioFx.setEnabled(ctx, c) }
-        root.addView(enable)
-
-        data class Def(
-            val label: String, val min: Int, val max: Int, val unit: String,
-            val get: () -> Int, val set: (Int) -> Unit
-        )
-        val defs = listOf(
-            Def("Subwoofer", 0, 100, " %", { AudioFx.subPct(ctx) }, { AudioFx.setSubPct(ctx, it) }),
-            Def("Tiefen", AudioFx.TONE_MIN, AudioFx.TONE_MAX, " dB", { AudioFx.bassDb(ctx) }, { AudioFx.setBassDb(ctx, it) }),
-            Def("Mitten", AudioFx.TONE_MIN, AudioFx.TONE_MAX, " dB", { AudioFx.midDb(ctx) }, { AudioFx.setMidDb(ctx, it) }),
-            Def("Höhen", AudioFx.TONE_MIN, AudioFx.TONE_MAX, " dB", { AudioFx.trebleDb(ctx) }, { AudioFx.setTrebleDb(ctx, it) }),
-            Def("Bass-Boost", 0, 1000, "", { AudioFx.bassBoost(ctx) }, { AudioFx.setBassBoost(ctx, it) })
-        )
-        val labels = ArrayList<TextView>()
-        val bars = ArrayList<SeekBar>()
-
-        val presetLabel = TextView(ctx)
-        presetLabel.text = "Presets"
-        presetLabel.setPadding(0, d(8), 0, d(4))
-        root.addView(presetLabel)
-        val presetScroll = HorizontalScrollView(ctx)
-        val presetRow = LinearLayout(ctx)
-        presetRow.orientation = LinearLayout.HORIZONTAL
-        for (p in AudioFx.presets) {
-            val b = Button(ctx)
-            b.text = p.label
-            b.setOnClickListener {
-                AudioFx.applyPreset(ctx, p.id)
-                enable.isChecked = true
-                for (i in defs.indices) {
-                    val v = defs[i].get()
-                    bars[i].progress = (v - defs[i].min).coerceIn(0, defs[i].max - defs[i].min)
-                    labels[i].text = defs[i].label + ": " + v + defs[i].unit
-                }
-            }
-            presetRow.addView(b)
-        }
-        presetScroll.addView(presetRow)
-        root.addView(presetScroll)
-
-        val tuneLabel = TextView(ctx)
-        tuneLabel.text = "Selbst einstellen"
-        tuneLabel.setPadding(0, d(12), 0, d(4))
-        root.addView(tuneLabel)
-
-        for (def in defs) {
-            val t = TextView(ctx)
-            t.text = def.label + ": " + def.get() + def.unit
-            root.addView(t)
-            labels.add(t)
-            val sb = SeekBar(ctx)
-            sb.max = def.max - def.min
-            sb.progress = (def.get() - def.min).coerceIn(0, def.max - def.min)
-            sb.setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
-                override fun onProgressChanged(s: SeekBar?, p: Int, fromUser: Boolean) {
-                    val value = def.min + p
-                    t.text = def.label + ": " + value + def.unit
-                    if (fromUser) {
-                        def.set(value)
-                        enable.isChecked = true
-                    }
-                }
-                override fun onStartTrackingTouch(s: SeekBar?) {}
-                override fun onStopTrackingTouch(s: SeekBar?) {}
-            })
-            root.addView(sb)
-            bars.add(sb)
-        }
-
-        val scroll = ScrollView(ctx)
-        scroll.addView(root)
-        AlertDialog.Builder(ctx)
-            .setTitle("Klang")
-            .setView(scroll)
-            .setPositiveButton("Fertig", null)
-            .show()
     }
 
     // ---------- Auto-Daten (OBD2) ----------
