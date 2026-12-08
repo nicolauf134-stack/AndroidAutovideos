@@ -72,10 +72,17 @@ object PlayerHolder {
                     Library.savePosition(app, previous, 0L)
                 }
                 currentId = mediaItem?.mediaId
-                currentId?.let { Library.setLast(app, it) }
+                currentId?.let {
+                    Library.setLast(app, it)
+                    Library.markPlayed(app, it)
+                }
             }
 
             override fun onPlaybackStateChanged(playbackState: Int) {
+                if (playbackState == Player.STATE_READY) {
+                    val d = p.duration
+                    if (d != C.TIME_UNSET && d > 0) currentId?.let { Library.saveDuration(app, it, d) }
+                }
                 if (playbackState == Player.STATE_ENDED) {
                     currentId?.let { Library.savePosition(app, it, 0L) }
                 }
@@ -108,16 +115,24 @@ object PlayerHolder {
         if (p.playbackState == Player.STATE_ENDED) return
         var pos = p.currentPosition
         val dur = p.duration
-        if (dur != C.TIME_UNSET && dur > 0 && pos > dur - 5_000) pos = 0L
+        if (dur != C.TIME_UNSET && dur > 0) {
+            Library.saveDuration(app, id, dur)
+            if (pos > dur - 5_000) pos = 0L
+        }
         Library.savePosition(app, id, pos)
     }
 
     /** Spielt die ganze Liste ab Video [index], an der zuletzt gehörten Stelle. */
     fun playIndex(context: Context, index: Int) {
+        playList(context, Library.videos(context), index)
+    }
+
+    /** Spielt eine beliebige Auswahl (z. B. Favoriten) ab Video [index]. */
+    fun playList(context: Context, list: List<Library.Video>, index: Int) {
+        if (index !in list.indices) return
         val p = get(context)
-        val items = Library.mediaItems(context)
-        if (index !in items.indices) return
         savePosition()
+        val items = list.map { Library.toMediaItem(it) }
         val start = Library.position(context, items[index].mediaId)
         p.setMediaItems(items, index, start)
         p.prepare()
@@ -125,11 +140,11 @@ object PlayerHolder {
     }
 
     fun resumeLast(context: Context) {
-        val items = Library.mediaItems(context)
+        val items = Library.videos(context)
         if (items.isEmpty()) return
         val last = Library.last(context)
-        val idx = items.indexOfFirst { it.mediaId == last }.coerceAtLeast(0)
-        playIndex(context, idx)
+        val idx = items.indexOfFirst { it.uri == last }.coerceAtLeast(0)
+        playList(context, items, idx)
     }
 
     fun togglePlay(context: Context) {

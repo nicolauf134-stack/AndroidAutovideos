@@ -7,7 +7,10 @@ import androidx.media3.common.MediaMetadata
 import org.json.JSONArray
 import org.json.JSONObject
 
-/** Speichert die Videoliste und die letzte Abspielstelle jedes Videos. */
+/**
+ * Speichert die Videoliste, Favoriten, die letzte Abspielstelle, die Länge
+ * und wann jedes Video zuletzt angesehen wurde.
+ */
 object Library {
     data class Video(val uri: String, val title: String)
 
@@ -55,7 +58,69 @@ object Library {
 
     fun remove(c: Context, uri: String) {
         store(c, videos(c).filter { it.uri != uri })
-        prefs(c).edit().remove("pos_$uri").apply()
+        val favs = HashSet(favSet(c))
+        favs.remove(uri)
+        prefs(c).edit()
+            .remove("pos_$uri")
+            .remove("dur_$uri")
+            .remove("played_$uri")
+            .putStringSet("favs", favs)
+            .apply()
+    }
+
+    fun rename(c: Context, uri: String, title: String) {
+        store(c, videos(c).map { if (it.uri == uri) Video(uri, title) else it })
+    }
+
+    // ---------- Favoriten ----------
+
+    private fun favSet(c: Context): Set<String> =
+        prefs(c).getStringSet("favs", null) ?: emptySet()
+
+    fun isFavorite(c: Context, uri: String): Boolean = uri in favSet(c)
+
+    /** Schaltet den Favoriten um und gibt den neuen Zustand zurück. */
+    fun toggleFavorite(c: Context, uri: String): Boolean {
+        val s = HashSet(favSet(c))
+        val now = if (s.contains(uri)) {
+            s.remove(uri)
+            false
+        } else {
+            s.add(uri)
+            true
+        }
+        prefs(c).edit().putStringSet("favs", s).apply()
+        return now
+    }
+
+    fun favorites(c: Context): List<Video> {
+        val s = favSet(c)
+        return videos(c).filter { it.uri in s }
+    }
+
+    // ---------- Zuletzt gesehen ----------
+
+    fun markPlayed(c: Context, uri: String) {
+        prefs(c).edit().putLong("played_$uri", System.currentTimeMillis()).apply()
+    }
+
+    fun lastPlayed(c: Context, uri: String): Long = prefs(c).getLong("played_$uri", 0L)
+
+    fun recent(c: Context): List<Video> {
+        val p = prefs(c)
+        return videos(c)
+            .map { it to p.getLong("played_${it.uri}", 0L) }
+            .filter { it.second > 0L }
+            .sortedByDescending { it.second }
+            .map { it.first }
+    }
+
+    // ---------- Länge und Abspielstelle ----------
+
+    fun duration(c: Context, uri: String): Long = prefs(c).getLong("dur_$uri", 0L)
+
+    fun saveDuration(c: Context, uri: String, ms: Long) {
+        if (ms > 0) prefs(c).edit().putLong("dur_$uri", ms).apply()
     }
 
     fun position(c: Context, id: String): Long = prefs(c).getLong("pos_$id", 0L)

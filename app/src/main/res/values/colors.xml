@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <color name="av_bg">#0B0F1A</color>
+    <color name="av_bg_dark">#05070D</color>
+    <color name="av_card">#171E30</color>
+    <color name="av_card_stroke">#232C45</color>
+    <color name="av_accent">#C9874A</color>
+    <color name="av_accent_light">#E8B07A</color>
+    <color name="av_text">#FFFFFF</color>
+    <color name="av_text2">#8C96B5</color>
+</resources>
