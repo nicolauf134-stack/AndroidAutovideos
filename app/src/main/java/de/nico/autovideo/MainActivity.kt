@@ -321,6 +321,7 @@ class MainActivity : ComponentActivity() {
         val ctx = this
         val dp = resources.displayMetrics.density
         fun d(v: Int) = (v * dp).toInt()
+
         val root = LinearLayout(ctx)
         root.orientation = LinearLayout.VERTICAL
         root.setPadding(d(16), d(8), d(16), d(8))
@@ -331,65 +332,72 @@ class MainActivity : ComponentActivity() {
         enable.setOnCheckedChangeListener { _, c -> AudioFx.setEnabled(ctx, c) }
         root.addView(enable)
 
-        val profLabel = TextView(ctx)
-        profLabel.text = "Profile"
-        profLabel.setPadding(0, d(8), 0, d(4))
-        root.addView(profLabel)
+        data class Def(
+            val label: String, val min: Int, val max: Int, val unit: String,
+            val get: () -> Int, val set: (Int) -> Unit
+        )
+        val defs = listOf(
+            Def("Subwoofer", 0, 100, " %", { AudioFx.subPct(ctx) }, { AudioFx.setSubPct(ctx, it) }),
+            Def("Tiefen", AudioFx.TONE_MIN, AudioFx.TONE_MAX, " dB", { AudioFx.bassDb(ctx) }, { AudioFx.setBassDb(ctx, it) }),
+            Def("Mitten", AudioFx.TONE_MIN, AudioFx.TONE_MAX, " dB", { AudioFx.midDb(ctx) }, { AudioFx.setMidDb(ctx, it) }),
+            Def("Höhen", AudioFx.TONE_MIN, AudioFx.TONE_MAX, " dB", { AudioFx.trebleDb(ctx) }, { AudioFx.setTrebleDb(ctx, it) }),
+            Def("Bass-Boost", 0, 1000, "", { AudioFx.bassBoost(ctx) }, { AudioFx.setBassBoost(ctx, it) })
+        )
+        val labels = ArrayList<TextView>()
+        val bars = ArrayList<SeekBar>()
 
-        val profScroll = HorizontalScrollView(ctx)
-        val profRow = LinearLayout(ctx)
-        profRow.orientation = LinearLayout.HORIZONTAL
-        for (p in AudioFx.profiles) {
+        val presetLabel = TextView(ctx)
+        presetLabel.text = "Presets"
+        presetLabel.setPadding(0, d(8), 0, d(4))
+        root.addView(presetLabel)
+        val presetScroll = HorizontalScrollView(ctx)
+        val presetRow = LinearLayout(ctx)
+        presetRow.orientation = LinearLayout.HORIZONTAL
+        for (p in AudioFx.presets) {
             val b = Button(ctx)
             b.text = p.label
             b.setOnClickListener {
-                AudioFx.applyProfile(ctx, p.id)
+                AudioFx.applyPreset(ctx, p.id)
                 enable.isChecked = true
+                for (i in defs.indices) {
+                    val v = defs[i].get()
+                    bars[i].progress = (v - defs[i].min).coerceIn(0, defs[i].max - defs[i].min)
+                    labels[i].text = defs[i].label + ": " + v + defs[i].unit
+                }
             }
-            profRow.addView(b)
+            presetRow.addView(b)
         }
-        profScroll.addView(profRow)
-        root.addView(profScroll)
+        presetScroll.addView(presetRow)
+        root.addView(presetScroll)
 
-        val (min, max) = AudioFx.levelRange()
-        val bandLabel = TextView(ctx)
-        bandLabel.text = "Feineinstellung"
-        bandLabel.setPadding(0, d(12), 0, d(4))
-        root.addView(bandLabel)
+        val tuneLabel = TextView(ctx)
+        tuneLabel.text = "Selbst einstellen"
+        tuneLabel.setPadding(0, d(12), 0, d(4))
+        root.addView(tuneLabel)
 
-        for (b in 0 until AudioFx.bandCount()) {
-            val hz = AudioFx.bandFreqHz(b)
+        for (def in defs) {
             val t = TextView(ctx)
-            t.text = if (hz >= 1000) "${hz / 1000} kHz" else "$hz Hz"
+            t.text = def.label + ": " + def.get() + def.unit
             root.addView(t)
+            labels.add(t)
             val sb = SeekBar(ctx)
-            sb.max = max - min
-            sb.progress = (AudioFx.bandLevel(b) - min).coerceIn(0, max - min)
+            sb.max = def.max - def.min
+            sb.progress = (def.get() - def.min).coerceIn(0, def.max - def.min)
             sb.setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
                 override fun onProgressChanged(s: SeekBar?, p: Int, fromUser: Boolean) {
-                    if (fromUser) AudioFx.setBand(ctx, b, min + p)
+                    val value = def.min + p
+                    t.text = def.label + ": " + value + def.unit
+                    if (fromUser) {
+                        def.set(value)
+                        enable.isChecked = true
+                    }
                 }
                 override fun onStartTrackingTouch(s: SeekBar?) {}
                 override fun onStopTrackingTouch(s: SeekBar?) {}
             })
             root.addView(sb)
+            bars.add(sb)
         }
-
-        val bassLabel = TextView(ctx)
-        bassLabel.text = "Bass-Boost"
-        bassLabel.setPadding(0, d(12), 0, d(4))
-        root.addView(bassLabel)
-        val bassSb = SeekBar(ctx)
-        bassSb.max = 1000
-        bassSb.progress = AudioFx.bassStrength().coerceIn(0, 1000)
-        bassSb.setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
-            override fun onProgressChanged(s: SeekBar?, p: Int, fromUser: Boolean) {
-                if (fromUser) AudioFx.setBass(ctx, p)
-            }
-            override fun onStartTrackingTouch(s: SeekBar?) {}
-            override fun onStopTrackingTouch(s: SeekBar?) {}
-        })
-        root.addView(bassSb)
 
         val scroll = ScrollView(ctx)
         scroll.addView(root)
