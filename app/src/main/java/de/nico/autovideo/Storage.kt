@@ -80,7 +80,8 @@ object Storage {
     private fun skip(dir: File): Boolean {
         val base = root().absolutePath + "/Android/"
         val p = dir.absolutePath
-        return p == base + "data" || p == base + "obb"
+        // AutoVideo/ ist der eigene Sicherungsordner: nicht doppelt einlesen
+        return p == base + "data" || p == base + "obb" || p == root().absolutePath + "/AutoVideo"
     }
 
     /** Ergebnis einer Suche: gefundene Videos und unlesbare Dateien ohne Endung. */
