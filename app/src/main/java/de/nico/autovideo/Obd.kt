@@ -12,6 +12,8 @@ import java.util.UUID
 /**
  * Liest Fahrzeugdaten über einen Bluetooth-OBD2-Adapter (ELM327).
  * Nur Lesen – es wird nichts am Auto verändert.
+ * Drehzahl und Tempo werden bei jedem Durchgang gelesen (schnell, z. B. für den
+ * Schaltblitz und 0–100), die übrigen Werte reihum.
  */
 object Obd {
     interface Listener {
@@ -27,7 +29,10 @@ object Obd {
         var intakeTemp: Int? = null,
         var throttle: Int? = null,
         var mapKpa: Int? = null,
-        var voltage: String? = null
+        var voltage: String? = null,
+        var oilTemp: Int? = null,
+        var volt: Float? = null,
+        var time: Long = 0L
     )
 
     private val SPP: UUID = UUID.fromString("00001101-0000-1000-8000-00805F9B34FB")
@@ -38,6 +43,7 @@ object Obd {
     @Volatile private var running = false
     @Volatile private var listener: Listener? = null
     private val data = Data()
+    private val noData = HashMap<String, Int>()
 
     val isConnected: Boolean get() = running
 
@@ -57,9 +63,18 @@ object Obd {
         }
     }
 
+    /** Der zuletzt verbundene Adapter, falls noch gekoppelt. */
+    fun lastDevice(context: Context): BluetoothDevice? {
+        val addr = context.getSharedPreferences("obd", Context.MODE_PRIVATE).getString("last", null)
+            ?: return null
+        return pairedDevices(context).firstOrNull { it.address == addr }
+    }
+
     @SuppressLint("MissingPermission")
     fun connect(context: Context, device: BluetoothDevice, l: Listener) {
         disconnect()
+        context.getSharedPreferences("obd", Context.MODE_PRIVATE).edit()
+            .putString("last", device.address).apply()
         listener = l
         running = true
         l.onStatus("Verbinde …")
@@ -110,19 +125,37 @@ object Obd {
         }
     }
 
+    /** Ein Wert, der dreimal hintereinander keine Antwort brachte, wird nicht mehr abgefragt. */
+    private fun supported(p: String) = (noData[p] ?: 0) < 3
+
     private fun loop() {
+        noData.clear()
+        val slow = listOf("05", "0B", "04", "0F", "5C", "RV", "0B")
+        var n = 0
         while (running) {
             try {
                 pid("0C")?.let { if (it.size >= 2) data.rpm = ((it[0] * 256) + it[1]) / 4 }
                 pid("0D")?.let { if (it.isNotEmpty()) data.speed = it[0] }
-                pid("05")?.let { if (it.isNotEmpty()) data.coolant = it[0] - 40 }
-                pid("04")?.let { if (it.isNotEmpty()) data.load = it[0] * 100 / 255 }
-                pid("0F")?.let { if (it.isNotEmpty()) data.intakeTemp = it[0] - 40 }
-                pid("11")?.let { if (it.isNotEmpty()) data.throttle = it[0] * 100 / 255 }
-                pid("0B")?.let { if (it.isNotEmpty()) data.mapKpa = it[0] }
-                data.voltage = readVoltage()
-                listener?.onData(data)
-                Thread.sleep(200)
+                if (n % 2 == 0) pid("11")?.let { if (it.isNotEmpty()) data.throttle = it[0] * 100 / 255 }
+                val s = slow[n % slow.size]
+                if (supported(s)) {
+                    when (s) {
+                        "05" -> pid("05")?.let { if (it.isNotEmpty()) data.coolant = it[0] - 40 }
+                        "0B" -> pid("0B")?.let { if (it.isNotEmpty()) data.mapKpa = it[0] }
+                        "04" -> pid("04")?.let { if (it.isNotEmpty()) data.load = it[0] * 100 / 255 }
+                        "0F" -> pid("0F")?.let { if (it.isNotEmpty()) data.intakeTemp = it[0] - 40 }
+                        "5C" -> pid("5C")?.let { if (it.isNotEmpty()) data.oilTemp = it[0] - 40 }
+                        "RV" -> {
+                            val v = readVoltage()
+                            data.voltage = v?.let { "$it V" }
+                            data.volt = v?.toFloatOrNull()
+                        }
+                    }
+                }
+                n++
+                data.time = System.currentTimeMillis()
+                listener?.onData(data.copy())
+                Thread.sleep(20)
             } catch (e: InterruptedException) {
                 break
             } catch (e: Exception) {
@@ -137,14 +170,18 @@ object Obd {
     private fun readVoltage(): String? {
         val r = send("ATRV").replace("\r", " ").replace(">", " ").trim()
         val m = Regex("([0-9]+\\.[0-9]+)").find(r) ?: return null
-        return m.groupValues[1] + " V"
+        return m.groupValues[1]
     }
 
     private fun pid(pidHex: String): IntArray? {
         val resp = send("01$pidHex")
         val tokens = tokenize(resp)
         val idx = findSeq(tokens, "41", pidHex.uppercase())
-        if (idx < 0) return null
+        if (idx < 0) {
+            noData[pidHex] = (noData[pidHex] ?: 0) + 1
+            return null
+        }
+        noData[pidHex] = 0
         val rest = tokens.drop(idx + 2)
         if (rest.isEmpty()) return null
         return rest.mapNotNull { it.toIntOrNull(16) }.toIntArray()
@@ -213,7 +250,7 @@ object Obd {
                     if (sb.contains('>')) break
                 }
             } else {
-                Thread.sleep(15)
+                Thread.sleep(5)
             }
         }
         return sb.toString()
