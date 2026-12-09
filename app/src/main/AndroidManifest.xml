@@ -6,6 +6,8 @@
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MEDIA_PLAYBACK" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_SPECIAL_USE" />
+    <!-- Handy-Bildschirm spiegeln -->
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MEDIA_PROJECTION" />
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
     <!-- Klang-Effekte, auch für den Systemausgang -->
     <uses-permission android:name="android.permission.MODIFY_AUDIO_SETTINGS" />
@@ -105,6 +107,12 @@
                 android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE"
                 android:value="Audio-Effekte (Equalizer) für die Wiedergabe anderer Apps" />
         </service>
+
+        <!-- Handy-Bildschirm aufs Auto spiegeln -->
+        <service
+            android:name=".MirrorService"
+            android:exported="false"
+            android:foregroundServiceType="mediaProjection" />
 
         <receiver
             android:name=".FxSessionReceiver"
