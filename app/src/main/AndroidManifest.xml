@@ -35,6 +35,7 @@
     <uses-permission android:name="androidx.car.app.MAP_TEMPLATES" />
 
     <application
+        android:name=".AutoVideoApp"
         android:appCategory="game"
         android:hardwareAccelerated="true"
         android:icon="@android:drawable/ic_media_play"
