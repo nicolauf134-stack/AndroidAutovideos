@@ -88,6 +88,18 @@
                 android:value="5.0" />
         </activity>
 
+        <!-- Mini-VCDS: eigenes Symbol, ohne Android-Auto-Kategorien -->
+        <activity
+            android:name=".DiagActivity"
+            android:exported="true"
+            android:icon="@android:drawable/ic_menu_manage"
+            android:label="AutoVideo Diagnose">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+        </activity>
+
         <!-- Wiedergabe im Hintergrund (Ton läuft weiter, Benachrichtigung). Nicht für Android Auto sichtbar. -->
         <service
             android:name=".PlaybackService"
