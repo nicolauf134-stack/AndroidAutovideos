@@ -100,6 +100,17 @@
             </intent-filter>
         </activity>
 
+        <activity
+            android:name=".OilSearchActivity"
+            android:exported="true"
+            android:icon="@android:drawable/ic_menu_search"
+            android:label="Öl-Suche">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+        </activity>
+
         <!-- Vollbild-Cockpit: eigenes Symbol auf dem Handy UND auf dem Android-Auto-Bildschirm -->
         <activity
             android:name=".CockpitActivity"

@@ -44,6 +44,8 @@ object Obd {
     @Volatile private var listener: Listener? = null
     private val data = Data()
     private val noData = HashMap<String, Int>()
+    @Volatile private var oilDid = 0
+    @Volatile private var oilF = 0
 
     val isConnected: Boolean get() = running
 
@@ -77,6 +79,10 @@ object Obd {
             .putString("last", device.address).apply()
         listener = l
         running = true
+        context.getSharedPreferences("obd", Context.MODE_PRIVATE).let {
+            oilDid = it.getInt("oilDid", 0)
+            oilF = it.getInt("oilF", 0)
+        }
         l.onStatus("Verbinde …")
         val t = Thread {
             try {
@@ -130,7 +136,8 @@ object Obd {
 
     private fun loop() {
         noData.clear()
-        val slow = listOf("05", "0B", "04", "0F", "5C", "RV", "0B")
+        val slow = if (oilDid > 0) listOf("05", "0B", "04", "0F", "5C", "RV", "0B", "OIL", "0B")
+            else listOf("05", "0B", "04", "0F", "5C", "RV", "0B")
         var n = 0
         while (running) {
             try {
@@ -145,6 +152,7 @@ object Obd {
                         "04" -> pid("04")?.let { if (it.isNotEmpty()) data.load = it[0] * 100 / 255 }
                         "0F" -> pid("0F")?.let { if (it.isNotEmpty()) data.intakeTemp = it[0] - 40 }
                         "5C" -> pid("5C")?.let { if (it.isNotEmpty()) data.oilTemp = it[0] - 40 }
+                        "OIL" -> readOil()?.let { data.oilTemp = it }
                         "RV" -> {
                             val v = readVoltage()
                             data.voltage = v?.let { "$it V" }
@@ -165,6 +173,24 @@ object Obd {
         }
         closeQuiet()
         running = false
+    }
+
+    /** Öltemperatur über eine herstellerspezifische Kennung (Motorsteuergerät 0x7E0), von OilSearch gefunden. */
+    private fun readOil(): Int? {
+        val hi = (oilDid shr 8) and 0xFF
+        val lo = oilDid and 0xFF
+        send("ATSH 7E0")
+        val resp = send("22%02X%02X".format(hi, lo))
+        send("ATSH 7DF")
+        val t = tokenize(resp)
+        val i = findSeq(t, "62", "%02X".format(hi))
+        if (i < 0 || i + 2 >= t.size || t[i + 2] != "%02X".format(lo)) {
+            noData["OIL"] = (noData["OIL"] ?: 0) + 1
+            return null
+        }
+        noData["OIL"] = 0
+        val b = t.drop(i + 3).mapNotNull { it.toIntOrNull(16) }.toIntArray()
+        return OilFormulas.apply(oilF, b)?.toInt()
     }
 
     private fun readVoltage(): String? {
