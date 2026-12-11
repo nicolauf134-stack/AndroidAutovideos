@@ -2,7 +2,9 @@ package de.nico.autovideo
 
 import android.app.Activity
 import android.app.Application
+import android.content.Intent
 import android.os.Bundle
+import android.view.View
 import android.widget.Toast
 import java.lang.ref.WeakReference
 
@@ -28,6 +30,12 @@ class AutoVideoApp : Application() {
         registerActivityLifecycleCallbacks(object : ActivityLifecycleCallbacks {
             override fun onActivityResumed(a: Activity) {
                 current = WeakReference(a)
+                // Die Kachel "Cockpit" öffnet das neue Vollbild-Cockpit statt der alten Ansicht
+                if (a is MainActivity) {
+                    a.findViewById<View>(R.id.tileCockpit)?.setOnClickListener {
+                        a.startActivity(Intent(a, CockpitActivity::class.java))
+                    }
+                }
                 Backup.start(this@AutoVideoApp) // greift, sobald "Zugriff auf alle Dateien" erlaubt ist
                 if (!Storage.hasAccess(this@AutoVideoApp) && !warned) {
                     warned = true
