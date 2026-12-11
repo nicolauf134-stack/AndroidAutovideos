@@ -2,12 +2,14 @@ package de.nico.autovideo
 
 import android.content.Context
 import android.content.SharedPreferences
+import android.os.Build
 import android.media.audiofx.BassBoost
+import android.media.audiofx.DynamicsProcessing
 import android.media.audiofx.Equalizer
 import android.media.audiofx.LoudnessEnhancer
 
 /**
- * Klang-Effekte (Equalizer, Subwoofer/Bass-Boost, Lautstärke-Boost).
+ * Klang-Effekte (Equalizer, Subwoofer/Bass-Boost, Lautstärke-Boost, Lautstärke-Maximierer).
  *
  * Wirkt auf den Ton von AutoVideo und – wenn "Klang für alle Apps" an ist – auch auf
  * andere Apps wie Spotify, die ihre Audio-Sitzung für Equalizer freigeben.
@@ -49,8 +51,10 @@ object AudioFx {
 
     const val TONE_MIN = -10
     const val TONE_MAX = 10
-    const val BOOST_MAX = 15
-    const val DEFAULT_BOOST = 6
+    const val BOOST_MAX = 24
+    const val DEFAULT_BOOST = 9
+    const val MAX_LEVELS = 3
+    const val DEFAULT_MAX_LEVEL = 2
     private const val SUB_EXTRA_DB = 8f
     private const val GLOBAL_SESSION = 0
 
@@ -58,11 +62,13 @@ object AudioFx {
         var eq: Equalizer? = null
         var bass: BassBoost? = null
         var loud: LoudnessEnhancer? = null
+        var dyn: DynamicsProcessing? = null
 
         fun release() {
             try { eq?.release() } catch (e: Throwable) {}
             try { bass?.release() } catch (e: Throwable) {}
             try { loud?.release() } catch (e: Throwable) {}
+            try { dyn?.release() } catch (e: Throwable) {}
         }
     }
 
@@ -97,7 +103,8 @@ object AudioFx {
         try { ch.eq = Equalizer(1000, session) } catch (e: Throwable) {}
         try { ch.bass = BassBoost(1000, session) } catch (e: Throwable) {}
         try { ch.loud = LoudnessEnhancer(session) } catch (e: Throwable) {}
-        if (ch.eq == null && ch.bass == null && ch.loud == null) return
+        try { ch.dyn = createDyn(session) } catch (e: Throwable) {}
+        if (ch.eq == null && ch.bass == null && ch.loud == null && ch.dyn == null) return
         chains[session] = ch
         applyAll()
     }
@@ -136,7 +143,8 @@ object AudioFx {
     private fun systemWideActive(): Boolean =
         globalActive && gateOpen && chains[GLOBAL_SESSION]?.eq != null
 
-    fun isAvailable(context: Context): Boolean = chains.values.any { it.eq != null || it.loud != null }
+    fun isAvailable(context: Context): Boolean =
+        chains.values.any { it.eq != null || it.loud != null || it.dyn != null }
 
     // ---------- Einstellungen ----------
 
@@ -171,6 +179,14 @@ object AudioFx {
     fun subPct(c: Context) = prefs(c).getInt("subPct", 0)
     fun bassBoost(c: Context) = prefs(c).getInt("bassBoost", 0)
     fun boostDb(c: Context) = prefs(c).getInt("boostDb", DEFAULT_BOOST)
+
+    /** Lautstärke-Maximierer: 0 aus, 1 mittel, 2 stark, 3 extrem (hebt leise Stellen an, begrenzt Spitzen). */
+    fun maxLevel(c: Context) = prefs(c).getInt("maxLevel", DEFAULT_MAX_LEVEL)
+
+    fun setMaxLevel(c: Context, v: Int) {
+        prefs(c).edit().putInt("maxLevel", v.coerceIn(0, MAX_LEVELS)).apply()
+        applyAll()
+    }
 
     fun setBassDb(c: Context, v: Int) { saveFx(c, "bassDb", v.coerceIn(TONE_MIN, TONE_MAX)) }
     fun setMidDb(c: Context, v: Int) { saveFx(c, "midDb", v.coerceIn(TONE_MIN, TONE_MAX)) }
@@ -250,6 +266,39 @@ object AudioFx {
                 l.enabled = gain > 0
             }
         } catch (ex: Throwable) {}
+
+        try {
+            ch.dyn?.let { d ->
+                val lvl = if (active) p.getInt("maxLevel", DEFAULT_MAX_LEVEL) else 0
+                if (lvl > 0) configureDyn(d, lvl)
+                d.enabled = lvl > 0
+            }
+        } catch (ex: Throwable) {}
+    }
+
+    /** Verdichter + Begrenzer: leise Stellen werden lauter, Spitzen bleiben unter 0 dB (kein Übersteuern). */
+    private fun createDyn(session: Int): DynamicsProcessing? {
+        if (Build.VERSION.SDK_INT < 28) return null
+        val cfg = DynamicsProcessing.Config.Builder(
+            DynamicsProcessing.VARIANT_FAVOR_FREQUENCY_RESOLUTION,
+            2, false, 0, true, 1, false, 0, true
+        ).build()
+        return DynamicsProcessing(0, session, cfg)
+    }
+
+    private fun configureDyn(d: DynamicsProcessing, lvl: Int) {
+        val thr: Float
+        val ratio: Float
+        val post: Float
+        when (lvl) {
+            1 -> { thr = -26f; ratio = 2.5f; post = 10f }
+            2 -> { thr = -30f; ratio = 3f; post = 14f }
+            else -> { thr = -34f; ratio = 4f; post = 20f }
+        }
+        val band = DynamicsProcessing.MbcBand(true, 20000f, 10f, 150f, ratio, thr, 6f, -90f, 1f, 0f, post)
+        d.setMbcBandAllChannelsTo(0, band)
+        val lim = DynamicsProcessing.Limiter(true, true, 0, 1f, 60f, 20f, -1f, 0f)
+        d.setLimiterAllChannelsTo(lim)
     }
 
     private fun setBands(e: Equalizer, p: SharedPreferences) {

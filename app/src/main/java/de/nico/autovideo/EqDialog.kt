@@ -78,8 +78,9 @@ object EqDialog {
         }
         sys.setOnCheckedChangeListener { _, on -> AudioFx.setSystemWide(a, on) }
 
-        // --- Regler ---
+        // --- Lautstärke ---
         val defs = listOf(
+            Def("Lautstärke-Maximierer", 0, AudioFx.MAX_LEVELS, "", { AudioFx.maxLevel(a) }, { AudioFx.setMaxLevel(a, it) }),
             Def("Lautstärke-Boost", 0, AudioFx.BOOST_MAX, " dB", { AudioFx.boostDb(a) }, { AudioFx.setBoostDb(a, it) }),
             Def("Subwoofer", 0, 100, " %", { AudioFx.subPct(a) }, { AudioFx.setSubPct(a, it) }),
             Def("Tiefen", AudioFx.TONE_MIN, AudioFx.TONE_MAX, " dB", { AudioFx.bassDb(a) }, { AudioFx.setBassDb(a, it) }),
@@ -122,6 +123,12 @@ object EqDialog {
         root.addView(presetScroll)
 
         root.addView(heading("Selbst einstellen"))
+        val maxHint = TextView(a)
+        maxHint.text = "Lautstärke-Maximierer: 0 = aus, 1 = mittel, 2 = stark, 3 = extrem. " +
+            "Hebt leise Stellen an und begrenzt Spitzen – so wird Video-Ton im Auto so laut wie Musik."
+        maxHint.textSize = 12f
+        maxHint.setTextColor(Color.GRAY)
+        root.addView(maxHint)
         for (def in defs) {
             val t = TextView(a)
             t.text = def.label + ": " + def.get() + def.unit
@@ -136,7 +143,7 @@ object EqDialog {
                     t.text = def.label + ": " + value + def.unit
                     if (fromUser) {
                         def.set(value)
-                        if (def.label != "Lautstärke-Boost") enable.isChecked = true
+                        if (def.label != "Lautstärke-Boost" && def.label != "Lautstärke-Maximierer") enable.isChecked = true
                     }
                 }
                 override fun onStartTrackingTouch(s: SeekBar?) {}
