@@ -219,6 +219,9 @@ class TunerView(context: Context) : View(context) {
     }
 
     // ---------- Schaltblitz ----------
+    private val ledLit = BooleanArray(12)
+    private val ledChange = LongArray(12)
+
     private fun drawShiftBar(c: Canvas, rpm: Float, start: Float, limit: Float, flash: Boolean, blinkOn: Boolean) {
         val per = 12
         val x0 = 70f
@@ -229,16 +232,25 @@ class TunerView(context: Context) : View(context) {
         val y = 30f
         val h = 74f
         val p = ((rpm - start) / (limit - start)).coerceIn(0f, 1f)
+        val now = SystemClock.uptimeMillis()
         for (i in 0 until per) {
-            var color = when {
-                i < 4 -> GREEN
-                i < 8 -> YELLOW
-                else -> RED
+            val want = p * per > i
+            if (want != ledLit[i]) {
+                ledLit[i] = want
+                ledChange[i] = now
             }
-            var lit = p * per > i
+            // Jede Lampe: beim Angehen kurz grün, dann rot; beim Ausgehen kurz grün, dann aus
+            val color: Int
+            val lit: Boolean
             if (flash) {
                 color = RED
                 lit = blinkOn
+            } else if (ledChange[i] != 0L && now - ledChange[i] < 130L) {
+                color = GREEN
+                lit = true
+            } else {
+                color = RED
+                lit = want
             }
             drawLed(c, x0 + i * (segW + gap), y, segW, h, sk, color, lit)
             drawLed(c, x1 - segW - i * (segW + gap), y, segW, h, -sk, color, lit)
