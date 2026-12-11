@@ -100,6 +100,39 @@
             </intent-filter>
         </activity>
 
+        <!-- Vollbild-Cockpit: eigenes Symbol auf dem Handy UND auf dem Android-Auto-Bildschirm -->
+        <activity
+            android:name=".CockpitActivity"
+            android:configChanges="orientation|screenSize|smallestScreenSize|screenLayout|density|uiMode|layoutDirection|locale|keyboard|keyboardHidden|navigation"
+            android:exported="true"
+            android:icon="@android:drawable/ic_menu_compass"
+            android:label="AutoVideo Cockpit"
+            android:launchMode="singleTop"
+            android:resizeableActivity="true">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <category android:name="android.intent.category.CAR_LAUNCHER" />
+                <category android:name="androidx.car.app.category.NAVIGATION" />
+                <category android:name="android.intent.category.APP_MAPS" />
+            </intent-filter>
+
+            <layout
+                android:defaultHeight="480dp"
+                android:defaultWidth="800dp"
+                android:gravity="fill"
+                android:minHeight="1dp"
+                android:minWidth="1dp" />
+
+            <meta-data
+                android:name="distractionOptimized"
+                android:value="true" />
+            <meta-data
+                android:name="android.max_aspect"
+                android:value="5.0" />
+        </activity>
+
         <!-- Wiedergabe im Hintergrund (Ton läuft weiter, Benachrichtigung). Nicht für Android Auto sichtbar. -->
         <service
             android:name=".PlaybackService"
